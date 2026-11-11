@@ -6,3 +6,5 @@ dist/
 secret.key
 *.pem
 .env
+
+.user/
