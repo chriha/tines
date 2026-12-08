@@ -58,6 +58,17 @@ around making those mistakes hard to make.
 
 `tines` uses [rclone](https://rclone.org/install/) as its transfer engine.
 
+With Homebrew (macOS and Linux; also installs `rclone`):
+
+```sh
+brew install chriha/tines/tines
+tines doctor
+```
+
+Upgrade with `brew upgrade tines`.
+
+With Go:
+
 ```sh
 brew install rclone            # or see https://rclone.org/install/
 go install github.com/chriha/tines/cmd/tines@latest
@@ -226,7 +237,33 @@ and a reserved `.tines-*` namespace on each target is excluded from every sync s
 ```sh
 make test      # unit tests; integration tests use real rclone and skip if it is missing
 make build
+make release   # tag and push the next release
 ```
+
+### Releasing
+
+`make release` tags the next release from the [Conventional Commits](https://www.conventionalcommits.org) since
+the last `v*` tag: a `feat` bumps the minor version, anything else the patch; the first release is `v1.0.0`. It
+checks that you are on `main` with a clean tree, in sync with `origin/main`, that the tag doesn't exist yet and that
+the `ci` workflow succeeded on HEAD (needs `gh`). It then shows the version and the commits and asks before it
+creates and pushes an annotated tag. The pushed tag runs the release workflow, which tests, builds the binaries with
+GoReleaser, publishes the GitHub release with a grouped changelog and pushes the formula to the Homebrew tap.
+
+| Variable     | Effect                                                                                    |
+|--------------|-------------------------------------------------------------------------------------------|
+| `DRY_RUN=1`  | show the version and commits, create no tag                                               |
+| `MAJOR=1`    | allow a major bump (a `type!:` commit or a `BREAKING CHANGE:` footer); refused otherwise, as v2+ needs a `/v2` module path for `go install …@latest` to see it |
+| `V=vX.Y.Z`   | tag this version instead; must be greater than the last release                           |
+| `SKIP_CI=1`  | skip the CI and `HOMEBREW_TAP_TOKEN` checks                                               |
+
+Example: `make release DRY_RUN=1`.
+
+#### One-time Homebrew setup
+
+The release workflow pushes the formula to the tap `chriha/homebrew-tines` (install: `brew install
+chriha/tines/tines`). That needs a fine-grained personal access token with *Contents: read and write* on the tap
+repo only, stored as the `HOMEBREW_TAP_TOKEN` secret of this repo: `gh secret set HOMEBREW_TAP_TOKEN`. `make
+release` refuses to tag while the secret is missing.
 
 ## License
 

@@ -1,0 +1,63 @@
+version: 2
+
+project_name: tines
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: tines
+    main: ./cmd/tines
+    binary: tines
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+
+archives:
+  - id: tines
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+brews:
+  - name: tines
+    repository:
+      owner: chriha
+      name: homebrew-tines
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/chriha/tines
+    description: Safe, redundant backups from your terminal, fanning one source out to many targets
+    license: MIT
+    dependencies:
+      - name: rclone
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/tines --version")
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^ci:'
+      - '^style:'
+      - '^chore:'
