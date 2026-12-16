@@ -63,39 +63,79 @@ func Dir() string {
 
 func Open() (*Store, error) {
 	s := &Store{path: filepath.Join(Dir(), "state.json")}
-	s.Data.Streams = map[string]*StreamState{}
-	s.Data.Devices = map[string]*DeviceState{}
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+	if err := s.load(); err != nil {
+		return nil, err
 	}
+	return s, nil
+}
+
+// load replaces the in-memory state with what is on disk.
+func (s *Store) load() error {
+	b, err := os.ReadFile(s.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	data := s.Data
+	data.Streams, data.Devices = nil, nil
+	if err == nil {
+		_ = json.Unmarshal(b, &data) // corrupt state is not fatal; it is only a cache
+	}
+	if data.Streams == nil {
+		data.Streams = map[string]*StreamState{}
+	}
+	if data.Devices == nil {
+		data.Devices = map[string]*DeviceState{}
+	}
+	s.Data = data
+	return nil
+}
+
+// change applies fn to the state on disk and saves it. Other tines processes
+// write the same file, so it is re-read under a lock: saving our older copy
+// would undo what they recorded in the meantime.
+func (s *Store) change(fn func()) {
+	if unlock, err := s.lockFile(); err == nil {
+		defer unlock()
+		_ = s.load()
+	}
+	fn()
+	_ = s.save()
+}
+
+func (s *Store) lockFile() (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &s.Data); err != nil {
-		return s, nil // corrupt state is not fatal; it is only a cache
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if err != syscall.EINTR {
+			break
+		}
 	}
-	if s.Data.Streams == nil {
-		s.Data.Streams = map[string]*StreamState{}
+	if err != nil {
+		f.Close()
+		return nil, err
 	}
-	if s.Data.Devices == nil {
-		s.Data.Devices = map[string]*DeviceState{}
-	}
-	return s, nil
+	return func() { f.Close() }, nil
 }
 
 // Update mutates the target state under lock and saves.
 func (s *Store) Update(streamID, targetID string, fn func(*StreamState, *TargetState)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ss := s.stream(streamID)
-	ts := ss.Targets[targetID]
-	if ts == nil {
-		ts = &TargetState{Behind: -1}
-		ss.Targets[targetID] = ts
-	}
-	fn(ss, ts)
-	_ = s.save()
+	s.change(func() {
+		ss := s.stream(streamID)
+		ts := ss.Targets[targetID]
+		if ts == nil {
+			ts = &TargetState{Behind: -1}
+			ss.Targets[targetID] = ts
+		}
+		fn(ss, ts)
+	})
 }
 
 func (s *Store) stream(id string) *StreamState {
@@ -135,13 +175,14 @@ func (s *Store) Device(id string) DeviceState {
 func (s *Store) UpdateDevice(id string, fn func(*DeviceState)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := s.Data.Devices[id]
-	if d == nil {
-		d = &DeviceState{}
-		s.Data.Devices[id] = d
-	}
-	fn(d)
-	_ = s.save()
+	s.change(func() {
+		d := s.Data.Devices[id]
+		if d == nil {
+			d = &DeviceState{}
+			s.Data.Devices[id] = d
+		}
+		fn(d)
+	})
 }
 
 // SeenConnected records that the target answered just now.
