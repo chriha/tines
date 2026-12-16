@@ -59,7 +59,7 @@ func main() {
 		case "new":
 			err = tui.Run(env, true)
 		case "list", "ls":
-			err = cmdList(env)
+			err = cmdList(env, args)
 		case "targets":
 			err = cmdTargets(env)
 		case "status":

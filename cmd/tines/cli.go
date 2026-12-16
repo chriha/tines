@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -88,7 +89,44 @@ func capacityCols(env *runner.Env, t config.Target, up bool) string {
 	return fmt.Sprintf("%-11s %-11s", human(dev.Total), human(dev.Free)+mark)
 }
 
-func cmdList(env *runner.Env) error {
+// listedTarget is one target of one stream in `tines list --json`. Times are
+// Unix seconds and 0 if unknown; nothing here connects to the target.
+type listedTarget struct {
+	Stream      string `json:"stream"`
+	Target      string `json:"target"`
+	Type        string `json:"type"`
+	LastRun     int64  `json:"last_run"`
+	LastOK      int64  `json:"last_ok"`
+	LastStatus  string `json:"last_status"` // ok, failed, cancelled or "" if it never ran
+	LastMessage string `json:"last_message"`
+	TotalBytes  int64  `json:"total_bytes"`
+	FreeBytes   int64  `json:"free_bytes"`
+}
+
+func listJSON(env *runner.Env) error {
+	unix := func(t time.Time) int64 {
+		if t.IsZero() {
+			return 0
+		}
+		return t.Unix()
+	}
+	out := []listedTarget{}
+	for _, s := range env.Cfg.Streams {
+		for _, t := range s.Targets {
+			ts, _ := env.State.Get(s.ID, t.ID)
+			d := env.State.Device(t.ID)
+			out = append(out, listedTarget{Stream: s.Name, Target: t.Name, Type: t.DisplayType(),
+				LastRun: unix(ts.LastRun), LastOK: unix(ts.LastOK), LastStatus: ts.LastStatus, LastMessage: ts.LastMessage,
+				TotalBytes: d.Total, FreeBytes: d.Free})
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+func cmdList(env *runner.Env, args []string) error {
+	if len(args) == 1 && args[0] == "--json" {
+		return listJSON(env)
+	}
 	if len(env.Cfg.Streams) == 0 {
 		fmt.Println("No streams yet. Run `tines` and press n, or `tines new`.")
 		return nil

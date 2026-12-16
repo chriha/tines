@@ -152,7 +152,7 @@ Press **`s`** on a stream for a scrollable, read-only list of every source file 
 ```
 tines                      open the dashboard
 tines new                  open the wizard
-tines list                 list streams and targets
+tines list                 list streams and targets   [--json]
 tines targets              registered targets: type, capacity, capacity left, connection
 tines status [stream]      connection + sync state + capacity left (scriptable)
 tines run <stream>         plan, confirm and run   [--dry-run] [--yes] [--target name]
