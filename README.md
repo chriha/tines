@@ -169,6 +169,9 @@ confirmation; claiming a new target needs `--init-targets` and a large delete
 needs `--allow-mass-delete`. Unattended runs therefore skip anything unusual and
 fail loudly (run `notify_command` on failure) instead of guessing.
 
+`tines list --json` prints one object per target of each stream, for other front ends: the last run and its outcome,
+the target's capacity and, under `sizes`, how much the backup held after each of the last 60 successful runs.
+
 ## Configuration
 
 ```yaml

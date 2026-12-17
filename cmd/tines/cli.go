@@ -92,15 +92,21 @@ func capacityCols(env *runner.Env, t config.Target, up bool) string {
 // listedTarget is one target of one stream in `tines list --json`. Times are
 // Unix seconds and 0 if unknown; nothing here connects to the target.
 type listedTarget struct {
-	Stream      string `json:"stream"`
-	Target      string `json:"target"`
-	Type        string `json:"type"`
-	LastRun     int64  `json:"last_run"`
-	LastOK      int64  `json:"last_ok"`
-	LastStatus  string `json:"last_status"` // ok, failed, cancelled or "" if it never ran
-	LastMessage string `json:"last_message"`
-	TotalBytes  int64  `json:"total_bytes"`
-	FreeBytes   int64  `json:"free_bytes"`
+	Stream      string       `json:"stream"`
+	Target      string       `json:"target"`
+	Type        string       `json:"type"`
+	LastRun     int64        `json:"last_run"`
+	LastOK      int64        `json:"last_ok"`
+	LastStatus  string       `json:"last_status"` // ok, failed, cancelled or "" if it never ran
+	LastMessage string       `json:"last_message"`
+	TotalBytes  int64        `json:"total_bytes"`
+	FreeBytes   int64        `json:"free_bytes"`
+	Sizes       []listedSize `json:"sizes"` // after each successful run, oldest first
+}
+
+type listedSize struct {
+	At    int64 `json:"at"`
+	Bytes int64 `json:"bytes"`
 }
 
 func listJSON(env *runner.Env) error {
@@ -115,9 +121,13 @@ func listJSON(env *runner.Env) error {
 		for _, t := range s.Targets {
 			ts, _ := env.State.Get(s.ID, t.ID)
 			d := env.State.Device(t.ID)
+			sizes := []listedSize{}
+			for _, sz := range ts.Sizes {
+				sizes = append(sizes, listedSize{unix(sz.At), sz.Bytes})
+			}
 			out = append(out, listedTarget{Stream: s.Name, Target: t.Name, Type: t.DisplayType(),
 				LastRun: unix(ts.LastRun), LastOK: unix(ts.LastOK), LastStatus: ts.LastStatus, LastMessage: ts.LastMessage,
-				TotalBytes: d.Total, FreeBytes: d.Free})
+				TotalBytes: d.Total, FreeBytes: d.Free, Sizes: sizes})
 		}
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)

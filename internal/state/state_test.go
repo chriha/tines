@@ -43,3 +43,14 @@ func TestConcurrentStoresKeepEachOthersResults(t *testing.T) {
 		}
 	}
 }
+
+func TestSizeHistoryKeepsTheLatestRuns(t *testing.T) {
+	var ts TargetState
+	start := time.Unix(1_700_000_000, 0)
+	for i := range SizesKept + 5 {
+		ts.RecordSize(start.Add(time.Duration(i)*24*time.Hour), int64(i))
+	}
+	if len(ts.Sizes) != SizesKept || ts.Sizes[0].Bytes != 5 || ts.Sizes[SizesKept-1].Bytes != SizesKept+4 {
+		t.Errorf("kept %d, from %d to %d", len(ts.Sizes), ts.Sizes[0].Bytes, ts.Sizes[len(ts.Sizes)-1].Bytes)
+	}
+}

@@ -22,6 +22,24 @@ type TargetState struct {
 	CheckedAt   time.Time `json:"checked_at,omitempty"`
 	Behind      int       `json:"behind"` // files a sync would touch; -1 unknown
 	BehindBytes int64     `json:"behind_bytes,omitempty"`
+	Sizes       []Size    `json:"sizes,omitempty"` // after each successful run, oldest first
+}
+
+// Size is how much a backup held after one run.
+type Size struct {
+	At    time.Time `json:"at"`
+	Bytes int64     `json:"bytes"`
+}
+
+// SizesKept is how many runs back the size history goes: two months of daily backups.
+const SizesKept = 60
+
+// RecordSize adds the size after a run, forgetting the oldest beyond SizesKept.
+func (ts *TargetState) RecordSize(at time.Time, bytes int64) {
+	ts.Sizes = append(ts.Sizes, Size{at, bytes})
+	if extra := len(ts.Sizes) - SizesKept; extra > 0 {
+		ts.Sizes = append([]Size(nil), ts.Sizes[extra:]...)
+	}
 }
 
 // DeviceState is what we last learned about a registered target itself,

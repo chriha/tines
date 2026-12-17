@@ -57,6 +57,7 @@ type Prepared struct {
 	Plan        engine.Plan
 	DestSize    engine.SizeInfo
 	Free        int64 // free bytes on the target, valid if FreeKnown
+	SourceBytes int64 // what the target holds once the run is done
 	FreeKnown   bool
 	Blocks      []string // hard stops, cannot be overridden
 	Warnings    []string
@@ -137,7 +138,7 @@ func (e *Env) classify(ctx context.Context, st config.Stream, t config.Target, p
 
 // Prepare runs all preflight checks and computes the plan for one target.
 func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, src SourceInfo) *Prepared {
-	p := &Prepared{Stream: st, Target: t, RunID: NewRunID()}
+	p := &Prepared{Stream: st, Target: t, RunID: NewRunID(), SourceBytes: src.Bytes}
 	if !src.OK {
 		p.Blocks = append(p.Blocks, src.Err)
 		return p
@@ -242,6 +243,7 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 			ts.LastRun, ts.LastStatus, ts.LastMessage = time.Now(), status, res.Message
 			if res.OK {
 				ts.LastOK, ts.Behind, ts.BehindBytes, ts.CheckedAt = time.Now(), 0, 0, time.Now()
+				ts.RecordSize(time.Now(), p.SourceBytes)
 				if res.Verified != nil {
 					ts.LastVerify, ts.VerifyOK = time.Now(), res.Verified.OK()
 				}

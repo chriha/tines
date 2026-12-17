@@ -173,3 +173,19 @@ func TestCheckOfUnpluggedVolumeStaysUnknown(t *testing.T) {
 		t.Fatalf("sync state must stay unknown: %+v", ts)
 	}
 }
+
+func TestASuccessfulRunRecordsTheBackupSize(t *testing.T) {
+	env, st, src, _ := setup(t)
+	ctx := context.Background()
+	write(t, filepath.Join(src, "a.txt"), "12345")
+	write(t, filepath.Join(src, "b.txt"), "678")
+
+	p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+	if res := env.Execute(ctx, p, nil); !res.OK {
+		t.Fatal(res.Message)
+	}
+	ts, _ := env.State.Get(st.ID, st.Targets[0].ID)
+	if len(ts.Sizes) != 1 || ts.Sizes[0].Bytes != 8 {
+		t.Errorf("sizes %+v", ts.Sizes)
+	}
+}
