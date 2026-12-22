@@ -42,7 +42,7 @@ type conn struct {
 }
 
 type runView struct {
-	Phase    string // preparing | syncing | verifying | done
+	Phase    string // waiting | preparing | syncing | verifying | done
 	Pct      int
 	Bytes    int64
 	Total    int64
@@ -183,6 +183,8 @@ func (m *model) targetBox(st config.Stream, t config.Target, w int, selected boo
 	case rv != nil && !rv.Done:
 		color, flow = cCyan, "active"
 		switch rv.Phase {
+		case "waiting":
+			l3 = sDim.Render("waiting for the target before it…")
 		case "preparing":
 			l3 = sCyan.Render(m.spin() + " preparing…")
 		case "verifying":

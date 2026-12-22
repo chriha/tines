@@ -324,3 +324,51 @@ func TestDuplicatesMarkAndDelete(t *testing.T) {
 		t.Fatalf("want 2 files left and no groups, got %d / %d", len(entries), len(m.dup.groups))
 	}
 }
+
+func TestFillModeCanBeSwitchedOnAndRuns(t *testing.T) {
+	m, root := testModel(t)
+	if err := engine.CheckFileLists(); err != nil {
+		t.Skip(err)
+	}
+	second := config.Target{ID: "t2", Name: "Second", Endpoint: config.Endpoint{Kind: "local", Spec: filepath.Join(root, "second")}}
+	m.env.Cfg.Targets = append(m.env.Cfg.Targets, second)
+	m.env.Cfg.Streams[2].Targets = append(m.env.Cfg.Streams[2].Targets, second)
+	m.sel = 2
+
+	m.openEdit(m.stream())
+	for i, f := range m.edit.fields {
+		if f.key == "fill" {
+			m.edit.cur = i
+		}
+	}
+	m.onKey(tea.KeyMsg{Type: tea.KeySpace})
+	m.edit.cur = len(m.edit.fields) - 1
+	m.onKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.stream().Settings.Fill {
+		t.Fatalf("fill not saved: %s", m.msg)
+	}
+	if out := plain(m.viewDash()); !strings.Contains(out, "mode fill") {
+		t.Errorf("dashboard does not show the mode:\n%s", out)
+	}
+
+	m.Update(m.startPrepare(*m.stream())())
+	m.onKey(tea.KeyMsg{Type: tea.KeyEnter})
+	for m.screen == scTyped {
+		m.typ.in.SetValue(m.typ.expect)
+		m.onKey(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	for len(m.running) > 0 {
+		m.Update(<-m.ch)
+	}
+	for _, id := range []string{"tu", "t2"} {
+		if rv := m.runs[id]; rv == nil || !rv.Done || !rv.OK {
+			t.Fatalf("%s: %+v (%s)", id, rv, m.msg)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "up", "a.txt")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "second", "a.txt")); err == nil {
+		t.Error("a file that fits on the first target must not be copied to the second")
+	}
+}

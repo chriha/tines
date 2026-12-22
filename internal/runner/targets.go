@@ -30,13 +30,14 @@ func (e *Env) RefreshCapacity(ctx context.Context, t config.Target) (engine.Capa
 type RowState int
 
 const (
-	RowSame     RowState = iota // included, already identical on the target
-	RowNew                      // will be copied
-	RowUpdate                   // will overwrite the target's version (old one goes to trash)
-	RowTrash                    // only on the target: will be moved to trash
-	RowUnknown                  // included, but the target could not be compared
-	RowExclSys                  // not synced: OS-generated or tines-reserved
-	RowExclRule                 // not synced: matches an exclude pattern
+	RowSame      RowState = iota // included, already identical on the target
+	RowNew                       // will be copied
+	RowUpdate                    // will overwrite the target's version (old one goes to trash)
+	RowTrash                     // only on the target: will be moved to trash
+	RowElsewhere                 // fill mode: stored on another target of the stream
+	RowUnknown                   // included, but the target could not be compared
+	RowExclSys                   // not synced: OS-generated or tines-reserved
+	RowExclRule                  // not synced: matches an exclude pattern
 )
 
 // Synced reports whether the file takes part in the sync.
@@ -53,8 +54,9 @@ type Row struct {
 
 type TargetPreview struct {
 	Target  config.Target
-	Compare bool   // false: target could not be compared, see Err
-	Err     string // why not
+	Compare bool            // false: target could not be compared, see Err
+	Err     string          // why not
+	mine    map[string]bool // fill mode: files this target holds after the run; nil = all
 	changes map[string]engine.Change
 	trash   []engine.Change
 }
@@ -86,6 +88,11 @@ func (e *Env) BuildPreview(ctx context.Context, st config.Stream) *Preview {
 		}
 		pv.Files = files
 	}()
+	if st.Settings.Fill {
+		e.previewFill(ctx, st, pv)
+		wg.Wait()
+		return pv
+	}
 	for i, t := range st.Targets {
 		wg.Add(1)
 		go func() {
@@ -97,24 +104,28 @@ func (e *Env) BuildPreview(ctx context.Context, st config.Stream) *Preview {
 				return
 			}
 			trash := engine.Join(t.Spec, engine.TrashDir+"/preview")
-			plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings)
+			plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings, nil)
 			if err != nil && engine.Code(err) != engine.CodeDirNotFound {
 				tp.Err = err.Error()
 				return
 			}
-			tp.Compare = true
-			tp.changes = map[string]engine.Change{}
-			for _, c := range plan.Files {
-				if c.Op == "trash" {
-					tp.trash = append(tp.trash, c)
-				} else {
-					tp.changes[c.Path] = c
-				}
-			}
+			tp.setPlan(plan)
 		}()
 	}
 	wg.Wait()
 	return pv
+}
+
+func (tp *TargetPreview) setPlan(plan engine.Plan) {
+	tp.Compare = true
+	tp.changes = map[string]engine.Change{}
+	for _, c := range plan.Files {
+		if c.Op == "trash" {
+			tp.trash = append(tp.trash, c)
+		} else {
+			tp.changes[c.Path] = c
+		}
+	}
 }
 
 // Rows merges the source listing with one target's dry-run into a single
@@ -134,6 +145,8 @@ func (p *Preview) Rows(target int) []Row {
 			r.State = RowExclRule
 		case tp == nil || !tp.Compare:
 			r.State = RowUnknown
+		case tp.mine != nil && !tp.mine[f.Path]:
+			r.State = RowElsewhere
 		default:
 			switch tp.changes[f.Path].Op {
 			case "new":
@@ -157,8 +170,8 @@ func (p *Preview) Rows(target int) []Row {
 
 // Summary counts rows per state.
 type Summary struct {
-	New, Update, Trash, Same, Unknown, Excluded int
-	Bytes                                       int64 // to copy
+	New, Update, Trash, Same, Elsewhere, Unknown, Excluded int
+	Bytes                                                  int64 // to copy
 }
 
 func Summarize(rows []Row) Summary {
@@ -175,6 +188,8 @@ func Summarize(rows []Row) Summary {
 			s.Trash++
 		case RowSame:
 			s.Same++
+		case RowElsewhere:
+			s.Elsewhere++
 		case RowUnknown:
 			s.Unknown++
 		default:

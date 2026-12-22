@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chriha/tines/internal/config"
@@ -64,6 +65,7 @@ type Prepared struct {
 	Needs       []Need
 	RunID       string
 	writeMarker bool
+	share       *share // fill mode: this target's part of the source
 }
 
 func (p *Prepared) Runnable() bool { return len(p.Blocks) == 0 }
@@ -136,8 +138,26 @@ func (e *Env) classify(ctx context.Context, st config.Stream, t config.Target, p
 	return true
 }
 
-// Prepare runs all preflight checks and computes the plan for one target.
-func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, src SourceInfo) *Prepared {
+// PrepareAll prepares every target of the stream, in order.
+func (e *Env) PrepareAll(ctx context.Context, st config.Stream, src SourceInfo) []*Prepared {
+	if st.Settings.Fill {
+		return e.prepareFill(ctx, st, src)
+	}
+	ps := make([]*Prepared, len(st.Targets))
+	var wg sync.WaitGroup
+	for i, t := range st.Targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ps[i] = e.Prepare(ctx, st, t, src)
+		}()
+	}
+	wg.Wait()
+	return ps
+}
+
+// preflight checks that a target may be written, without computing a plan.
+func (e *Env) preflight(ctx context.Context, st config.Stream, t config.Target, src SourceInfo) *Prepared {
 	p := &Prepared{Stream: st, Target: t, RunID: NewRunID(), SourceBytes: src.Bytes}
 	if !src.OK {
 		p.Blocks = append(p.Blocks, src.Err)
@@ -159,8 +179,18 @@ func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, sr
 	if src.Files == 0 {
 		p.Needs = append(p.Needs, Need{NeedEmptySource, "SOURCE HAS NO FILES. Mirroring would move everything on the target to trash.", "empty"})
 	}
+	return p
+}
+
+// Prepare runs all preflight checks and computes the plan for one target that
+// mirrors the source. Use PrepareAll for a whole stream.
+func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, src SourceInfo) *Prepared {
+	p := e.preflight(ctx, st, t, src)
+	if !p.Runnable() {
+		return p
+	}
 	trash := engine.Join(t.Spec, engine.TrashDir+"/"+p.RunID)
-	plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings)
+	plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings, nil)
 	if err != nil && !(engine.Code(err) == engine.CodeDirNotFound && p.writeMarker) {
 		p.Blocks = append(p.Blocks, "could not compute plan: "+err.Error())
 		return p
@@ -170,18 +200,35 @@ func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, sr
 		p.DestSize = sz
 	}
 	e.checkSpace(ctx, t, p)
-	if mp := st.Settings.MaxDeletePercent; mp > 0 && p.Plan.Trashed > 10 && p.DestSize.Count > 0 &&
-		p.Plan.Trashed*100 > mp*int(p.DestSize.Count) {
+	p.checkMassDelete(p.Plan.Trashed)
+	e.recordCheck(st, t, p.Plan)
+	return p
+}
+
+// checkMassDelete asks for confirmation when the source lost many files.
+func (p *Prepared) checkMassDelete(trashed int) {
+	if mp := p.Stream.Settings.MaxDeletePercent; mp > 0 && trashed > 10 && p.DestSize.Count > 0 &&
+		trashed*100 > mp*int(p.DestSize.Count) {
 		p.Needs = append(p.Needs, Need{NeedMassDelete,
 			fmt.Sprintf("%d of %d files on the target (%d%% > limit %d%%) would be moved to trash.",
-				p.Plan.Trashed, p.DestSize.Count, p.Plan.Trashed*100/int(p.DestSize.Count), mp), "delete"})
+				trashed, p.DestSize.Count, trashed*100/int(p.DestSize.Count), mp), "delete"})
 	}
+}
+
+func (e *Env) recordCheck(st config.Stream, t config.Target, plan engine.Plan) {
 	e.State.Update(st.ID, t.ID, func(_ *state.StreamState, ts *state.TargetState) {
-		ts.CheckedAt = time.Now()
-		ts.Behind = p.Plan.Changes()
-		ts.BehindBytes = p.Plan.Bytes
+		ts.CheckedAt, ts.Behind, ts.BehindBytes = time.Now(), plan.Changes(), plan.Bytes
 	})
-	return p
+}
+
+// RecordBlocked stores a refused run as failed and notifies, so an unattended
+// backup that could not start does not go unnoticed.
+func (e *Env) RecordBlocked(p *Prepared) {
+	msg := "blocked: " + strings.Join(p.Blocks, "; ")
+	e.State.Update(p.Stream.ID, p.Target.ID, func(_ *state.StreamState, ts *state.TargetState) {
+		ts.LastRun, ts.LastStatus, ts.LastMessage = time.Now(), "failed", msg
+	})
+	Notify(p.Stream, "failed", p.Target.Name+": "+msg)
 }
 
 // checkSpace blocks the run when the target cannot hold what the plan copies.
@@ -263,8 +310,12 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 			return Result{Message: "could not write target marker: " + err.Error()}
 		}
 	}
+	var only []string // nil: the whole source
+	if p.share != nil {
+		only = p.share.files
+	}
 	trash := engine.Join(t.Spec, engine.TrashDir+"/"+p.RunID)
-	if err := engine.Sync(ctx, st.Source.Spec, t.Spec, trash, st.Settings, on); err != nil {
+	if err := engine.Sync(ctx, st.Source.Spec, t.Spec, trash, st.Settings, only, on); err != nil {
 		if ctx.Err() != nil {
 			return Result{Message: "cancelled"}
 		}
@@ -272,7 +323,7 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 	}
 	res = Result{OK: true, Message: fmt.Sprintf("synced: %d copied, %d moved to trash", p.Plan.Copies, p.Plan.Trashed)}
 	if st.Settings.VerifyAfter {
-		v, err := engine.Verify(ctx, st.Source.Spec, t.Spec, st.Settings)
+		v, err := engine.Verify(ctx, st.Source.Spec, t.Spec, st.Settings, only)
 		if err != nil {
 			res.OK, res.Message = false, "sync done but verification failed to run: "+err.Error()
 			return res
@@ -348,19 +399,29 @@ func (e *Env) Check(ctx context.Context, st config.Stream, t config.Target) (eng
 	if dir, bad := endpoint.UnmountedVolume(t.Spec); bad {
 		return engine.Plan{}, fmt.Errorf("volume %s is not mounted", dir)
 	}
-	trash := engine.Join(t.Spec, engine.TrashDir+"/check")
-	plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings)
-	e.State.Update(st.ID, t.ID, func(_ *state.StreamState, ts *state.TargetState) {
-		if err == nil {
-			ts.CheckedAt, ts.Behind, ts.BehindBytes = time.Now(), plan.Changes(), plan.Bytes
-		}
-	})
+	var plan engine.Plan
+	var err error
+	if st.Settings.Fill {
+		plan, err = e.checkFill(ctx, st, t)
+	} else {
+		trash := engine.Join(t.Spec, engine.TrashDir+"/check")
+		plan, err = engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings, nil)
+	}
+	if err == nil {
+		e.recordCheck(st, t, plan)
+	}
 	return plan, err
 }
 
 // Verify compares content and stores the result.
 func (e *Env) Verify(ctx context.Context, st config.Stream, t config.Target) (engine.VerifyResult, error) {
-	v, err := engine.Verify(ctx, st.Source.Spec, t.Spec, st.Settings)
+	var v engine.VerifyResult
+	var err error
+	if st.Settings.Fill {
+		v, err = verifyFill(ctx, st, t)
+	} else {
+		v, err = engine.Verify(ctx, st.Source.Spec, t.Spec, st.Settings, nil)
+	}
 	if err == nil {
 		e.State.Update(st.ID, t.ID, func(_ *state.StreamState, ts *state.TargetState) {
 			ts.LastVerify, ts.VerifyOK = time.Now(), v.OK()

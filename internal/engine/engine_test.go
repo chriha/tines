@@ -110,7 +110,7 @@ func TestPreviewSourceAndDryRunAgainstRealRclone(t *testing.T) {
 			t.Errorf("%s: got %q (present=%v), want %q", p, g, ok, w)
 		}
 	}
-	plan, err := DryRun(ctx, src, dst, dst+"/.tines-trash/x", config.Settings{Excludes: []string{"*.tmp"}})
+	plan, err := DryRun(ctx, src, dst, dst+"/.tines-trash/x", config.Settings{Excludes: []string{"*.tmp"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

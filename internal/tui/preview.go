@@ -198,6 +198,8 @@ func look(s runner.RowState) rowLook {
 		return rowLook{"- to trash", sRed, ""}
 	case runner.RowSame:
 		return rowLook{"= in sync", lipgloss.NewStyle().Foreground(cText), ""}
+	case runner.RowElsewhere:
+		return rowLook{"· elsewhere", sDim, "stored on another target"}
 	case runner.RowUnknown:
 		return rowLook{"? unknown", lipgloss.NewStyle().Foreground(cText), ""}
 	case runner.RowExclRule:
@@ -238,6 +240,9 @@ func (m *model) viewPreview() (string, string) {
 	s := v.sum
 	sum := fmt.Sprintf("%s  %s  %s  %s  %s", sGreen.Render(fmt.Sprintf("+%d new", s.New)), sYellow.Render(fmt.Sprintf("~%d updated", s.Update)),
 		sRed.Render(fmt.Sprintf("-%d to trash", s.Trash)), fmt.Sprintf("%d in sync", s.Same), sDim.Render(fmt.Sprintf("%d not synced", s.Excluded)))
+	if s.Elsewhere > 0 {
+		sum += sDim.Render(fmt.Sprintf("  %d on other targets", s.Elsewhere))
+	}
 	if s.Bytes > 0 {
 		sum += sDim.Render("  " + humanBytes(s.Bytes) + " to copy")
 	}

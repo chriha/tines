@@ -29,6 +29,7 @@ type Endpoint struct {
 type Settings struct {
 	Excludes           []string `yaml:"excludes,omitempty"`
 	BandwidthLimit     string   `yaml:"bandwidth_limit,omitempty"` // rclone syntax, e.g. "10M"
+	Fill               bool     `yaml:"fill,omitempty"`            // fill targets one after another instead of a full copy on each
 	Checksum           bool     `yaml:"checksum"`                  // compare by hash instead of size+mtime
 	Transfers          int      `yaml:"transfers,omitempty"`
 	TrashRetentionDays int      `yaml:"trash_retention_days"` // 0 = keep forever
@@ -37,6 +38,15 @@ type Settings struct {
 	MirrorConfig       bool     `yaml:"mirror_config"`            // copy this config into each target
 	NotifyCommand      string   `yaml:"notify_command,omitempty"` // run on failure; env TINES_STREAM/TINES_STATUS/TINES_MESSAGE
 	Schedule           string   `yaml:"schedule,omitempty"`       // cron expression, informational (see `tines schedule`)
+}
+
+// Mode names what the stream does with several targets: "mirror" keeps a full
+// copy on each, "fill" stores each file once and moves on when one is full.
+func (s Settings) Mode() string {
+	if s.Fill {
+		return "fill"
+	}
+	return "mirror"
 }
 
 // Device types a target can be, shown in the Targets view.

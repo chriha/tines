@@ -45,7 +45,7 @@ around making those mistakes hard to make.
 
 ## Features
 
-- **1 → N streams**: one source, any number of redundant targets.
+- **1 → N streams**: one source, any number of targets: a full copy on each (`mirror`), or one backup spread over several drives (`fill`).
 - **Wizard** to create a stream in a minute: it tests every connection as you go.
 - **Live dashboard**: connection status and latency of the source and every target (refreshed every 5 s), sync state per target ("in sync" / "12 files behind"), animated transfer lines, progress, speed and ETA.
 - **Duplicate finder** (`f`): scan a stream's source, one of its targets or any other folder for byte-identical files (any file type). Same-sized files are compared by MD5, so most files are never read. Browse groups with path, size and date, mark copies with `space` (`a` marks all but the oldest), and delete them after typing `delete`. At least one copy per group is always kept. Deleted files are removed for good, not trashed.
@@ -118,8 +118,27 @@ Targets are registered once and shared by as many streams as you like. Press **`
 ### Streams and connected targets
 
 A stream can sync as soon as **at least one** of its targets is connected; it then backs up to the connected ones and
-says so ("1 of 2 targets connected"). Streams with **no** connected target move to an **UNAVAILABLE** list below the
+says so ("1 of 2 targets connected"). In `fill` mode it needs all of them. Streams with **no** connected target move to an **UNAVAILABLE** list below the
 others, still selectable but not runnable.
+
+### Several targets: mirror or fill
+
+Each stream has a mode. Set it in the wizard, with `e` on the dashboard, or with `tines mode <stream> mirror|fill`.
+
+| Mode | What happens |
+|---|---|
+| `mirror` (default) | Every target gets a **full copy**. A target that is too small is blocked; the others still run. |
+| `fill` | Each file is stored **once**. Targets are filled in order; when one is full, the next one takes the rest. |
+
+`fill` gives you more space, **not redundancy**: if a drive dies, the files on it are gone from the backup. Also:
+
+- **All targets must be connected** for every run, because they hold one backup together. `--target` is refused.
+- Files stay on the target they are on. If a changed file no longer fits there, the new version goes to another target and then the old one moves to trash.
+- A run is blocked before anything is written if the files do not fit on all targets together. tines leaves 1% of each target (at most 1 GiB) free.
+- A target that does not report its free space (some cloud remotes) never counts as full, so put it last.
+- To restore, copy the contents of all targets into one folder.
+- Switching from `mirror` to `fill` keeps the copies you already have; only new files are stored once.
+- It needs rclone 1.75 or newer.
 
 ### Sync preview
 
@@ -131,6 +150,7 @@ Press **`s`** on a stream for a scrollable, read-only list of every source file 
 | `- to trash` | only on the target; will be moved to trash |
 | `= in sync` | included, already identical |
 | `· skipped` (muted) | **not synced**: matches one of your excludes, or is an OS system file |
+| `· elsewhere` (muted) | `fill` mode: stored on another target of the stream |
 | `? unknown` | included, but the target is offline so it could not be compared |
 
 `tab` switches target, `m` cycles the filter (all / changes only / synced only / not synced), `g` `G` jump to the ends, `r` reloads.
@@ -157,6 +177,7 @@ tines targets              registered targets: type, capacity, capacity left, co
 tines status [stream]      connection + sync state + capacity left (scriptable)
 tines run <stream>         plan, confirm and run   [--dry-run] [--yes] [--target name]
                            [--init-targets] [--allow-mass-delete]
+tines mode <stream> [m]    show or set the mode: mirror or fill
 tines verify <stream>      compare source and every target (read-only)
 tines schedule <stream>    print a crontab line for unattended runs
 tines export [file]        write the global config
@@ -167,9 +188,10 @@ tines doctor               check the rclone installation
 `--yes` only skips the final "start?" question. It never bypasses a safety
 confirmation; claiming a new target needs `--init-targets` and a large delete
 needs `--allow-mass-delete`. Unattended runs therefore skip anything unusual and
-fail loudly (run `notify_command` on failure) instead of guessing.
+fail loudly instead of guessing: if a target is blocked (full, not connected, …) or fails, `notify_command` runs and
+the exit code is 1, even if the other targets succeeded.
 
-`tines list --json` prints one object per target of each stream, for other front ends: the last run and its outcome,
+`tines list --json` prints one object per target of each stream, for other front ends: the stream's mode, the last run and its outcome,
 the target's capacity and, under `sizes`, how much the backup held after each of the last 60 successful runs.
 
 ## Configuration
@@ -190,6 +212,7 @@ streams:
     targets: [9b1c0a77d2, 51e7f2a0cc]      # target ids
     settings:
       excludes: ["/Cache/**", "/Projects/big.iso", "node_modules/**", "*.tmp"]
+      fill: false                          # true: continue on the next target when one is full
       bandwidth_limit: 10M
       checksum: false
       transfers: 4

@@ -54,8 +54,11 @@ type (
 		tid string
 		res runner.Result
 	}
-	finishedMsg struct{ sid string }
-	checkMsg    struct {
+	finishedMsg struct {
+		sid string
+		err error // follow-up work that failed; the backup itself is stored
+	}
+	checkMsg struct {
 		tid  string
 		err  error
 		plan engine.Plan
@@ -291,7 +294,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.forceCap[t.ID] = true // free space just changed
 			}
 		}
-		m.say("backup finished")
+		if m.say("backup finished"); msg.err != nil {
+			m.fail("backup finished, but " + msg.err.Error())
+		}
 		return m, tea.Batch(m.listen(), m.pingAll())
 	case verifyMsg:
 		return m, m.onVerify(msg)
@@ -477,17 +482,7 @@ func (m *model) startPrepare(st config.Stream) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		src := env.CheckSource(ctx, st)
-		ps := make([]*runner.Prepared, len(st.Targets))
-		var wg sync.WaitGroup
-		for i, t := range st.Targets {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ps[i] = env.Prepare(ctx, st, t, src)
-			}()
-		}
-		wg.Wait()
-		return prepMsg{st.ID, ps}
+		return prepMsg{st.ID, env.PrepareAll(ctx, st, src)}
 	}
 }
 
@@ -574,6 +569,10 @@ func (m *model) launch() tea.Cmd {
 		return nil
 	}
 	st := pv.stream
+	if st.Settings.Fill && len(go_) < len(pv.ps) {
+		m.fail("fill mode needs every target - nothing was changed")
+		return nil
+	}
 	lock, err := state.LockStream(st.ID)
 	if err != nil {
 		m.fail(err.Error())
@@ -581,26 +580,47 @@ func (m *model) launch() tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.running[st.ID] = cancel
-	var wg sync.WaitGroup
-	for _, p := range go_ {
-		m.runs[p.Target.ID] = &runView{Phase: "syncing"}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tid := p.Target.ID
-			res := m.env.Execute(ctx, p, func(pr engine.Progress) {
-				select {
-				case m.ch <- progMsg{tid, pr}:
-				default:
-				}
-			})
-			m.ch <- doneMsg{tid, res}
-		}()
+	run := func(p *runner.Prepared) bool {
+		tid := p.Target.ID
+		res := m.env.Execute(ctx, p, func(pr engine.Progress) {
+			select {
+			case m.ch <- progMsg{tid, pr}:
+			default:
+			}
+		})
+		m.ch <- doneMsg{tid, res}
+		return res.OK
+	}
+	for i, p := range go_ {
+		phase := "syncing"
+		if st.Settings.Fill && i > 0 {
+			phase = "waiting"
+		}
+		m.runs[p.Target.ID] = &runView{Phase: phase}
 	}
 	go func() {
-		wg.Wait()
+		var err error
+		if st.Settings.Fill { // one after another; outdated copies go last
+			ok := true
+			for _, p := range go_ {
+				ok = run(p) && ok
+			}
+			if ok {
+				err = m.env.FinishFill(ctx, go_)
+			}
+		} else {
+			var wg sync.WaitGroup
+			for _, p := range go_ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					run(p)
+				}()
+			}
+			wg.Wait()
+		}
 		lock.Unlock()
-		m.ch <- finishedMsg{st.ID}
+		m.ch <- finishedMsg{st.ID, err}
 	}()
 	m.say(fmt.Sprintf("backup started to %d target(s)", len(go_)))
 	return nil
@@ -648,6 +668,11 @@ func (m *model) onVerify(v verifyMsg) tea.Cmd {
 	return nil
 }
 
+const (
+	fillLabel = "Continue on the next target when one is full"
+	fillHelp  = "off: every target gets a full copy (redundant) · on: each file is stored once, no redundancy"
+)
+
 // ---- edit / delete ---------------------------------------------------
 
 func (m *model) openEdit(st *config.Stream) {
@@ -661,6 +686,7 @@ func (m *model) openEdit(st *config.Stream) {
 		newText("maxdel", "Mass-delete tripwire % (0 = off)", fmt.Sprint(s.MaxDeletePercent), "20", false),
 		newText("schedule", "Cron schedule (used by `tines schedule`)", s.Schedule, "0 3 * * *", false),
 		newText("notify", "Command to run on failure", s.NotifyCommand, "osascript -e 'display notification ...'", false),
+		newBool("fill", fillLabel, s.Fill, fillHelp),
 		newBool("checksum", "Compare by checksum", s.Checksum, "slower, catches changes that keep size + mtime"),
 		newBool("verify", "Verify after every run", s.VerifyAfter, "re-reads both sides and compares checksums"),
 		newBool("mirror", "Store a copy of the config in every target", s.MirrorConfig, "lets you restore your setup from any target"),
@@ -706,7 +732,7 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 			ex = append(ex, p)
 		}
 	}
-	st.Settings = config.Settings{Excludes: ex, BandwidthLimit: f.value("bw"), Checksum: f.flag("checksum"), Transfers: tr,
+	st.Settings = config.Settings{Fill: f.flag("fill"), Excludes: ex, BandwidthLimit: f.value("bw"), Checksum: f.flag("checksum"), Transfers: tr,
 		TrashRetentionDays: ret, MaxDeletePercent: md, VerifyAfter: f.flag("verify"), MirrorConfig: f.flag("mirror"),
 		NotifyCommand: f.value("notify"), Schedule: f.value("schedule")}
 	if err := m.env.Cfg.Validate(); err != nil {

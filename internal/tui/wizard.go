@@ -334,6 +334,7 @@ func (m *model) initSettings(w *wizard) {
 	w.settings = &form{fields: []*formField{
 		newText("retention", "Keep trash (deleted/overwritten files) for how many days? 0 = forever", fmt.Sprint(s.TrashRetentionDays), "90", false),
 		newText("maxdel", "Mass-delete tripwire: ask for typed confirmation above this % of a target", fmt.Sprint(s.MaxDeletePercent), "20", false),
+		newBool("fill", fillLabel, s.Fill, fillHelp),
 		newBool("verify", "Verify checksums after every run", s.VerifyAfter, "slower but proves every target matches"),
 		newBool("mirror", "Store a copy of the config in every target", s.MirrorConfig, "recoverable via `tines import --from <target>`"),
 	}}
@@ -346,6 +347,7 @@ func (m *model) applySettings(w *wizard) {
 	fmt.Sscanf(w.settings.value("maxdel"), "%d", &d)
 	s := &w.stream.Settings
 	s.TrashRetentionDays, s.MaxDeletePercent = r, d
+	s.Fill = w.settings.flag("fill")
 	s.VerifyAfter, s.MirrorConfig = w.settings.flag("verify"), w.settings.flag("mirror")
 }
 
@@ -377,7 +379,7 @@ func (m *model) viewWizard() (string, string) {
 	keys := "enter continue  esc back"
 	switch w.step {
 	case wzName:
-		b.WriteString("A stream backs up ONE source to ONE OR MORE targets (redundant copies).\n\n" + w.name.view())
+		b.WriteString("A stream backs up ONE source to ONE OR MORE targets.\n\n" + w.name.view())
 	case wzKind:
 		b.WriteString("Step 2 · Where is the data you want to back up?  (the SOURCE)\n\n")
 		b.WriteString(w.pick.view())
@@ -417,7 +419,7 @@ func (m *model) viewWizard() (string, string) {
 		for _, t := range w.stream.Targets {
 			b.WriteString("  → " + t.Name + sDim.Render("  "+endpoint.Display(t.Endpoint)) + "\n")
 		}
-		b.WriteString("\nMore redundancy?\n\n" + w.more.view())
+		b.WriteString("\nAdd another target, for a second copy or for more space?\n\n" + w.more.view())
 		keys = "↑↓ choose  enter select"
 	case wzSettings:
 		b.WriteString("Safety settings for this stream (defaults are sensible - press enter through them):\n\n" + w.settings.view())
@@ -428,6 +430,11 @@ func (m *model) viewWizard() (string, string) {
 		b.WriteString(sCyan.Render("SOURCE ") + endpoint.Display(w.stream.Source) + "\n")
 		for _, t := range w.stream.Targets {
 			b.WriteString(sGreen.Render("   └─▶ ") + t.Name + sDim.Render("  "+endpoint.Display(t.Endpoint)) + "\n")
+		}
+		if s.Fill {
+			b.WriteString("\nEach file is stored once; when a target is full, the next one continues.\n")
+		} else {
+			b.WriteString("\nEvery target gets a full copy.\n")
 		}
 		b.WriteString("\n" + sBold.Render("Safety guarantees") + "\n")
 		b.WriteString("  ✔ every run shows a dry-run plan first and waits for your confirmation\n")

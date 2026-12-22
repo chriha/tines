@@ -174,10 +174,12 @@ func (m *model) viewDash() string {
 		title += sDim.Render(fmt.Sprintf("   (%d/%d, ↑↓ to switch)", m.sel+1, len(m.env.Cfg.Streams)))
 	}
 	s := st.Settings
-	meta := fmt.Sprintf("trash kept %s · tripwire %d%% · verify %s · config mirror %s",
-		daysText(s.TrashRetentionDays), s.MaxDeletePercent, onOff(s.VerifyAfter), onOff(s.MirrorConfig))
+	meta := fmt.Sprintf("mode %s · trash kept %s · tripwire %d%% · verify %s · config mirror %s",
+		s.Mode(), daysText(s.TrashRetentionDays), s.MaxDeletePercent, onOff(s.VerifyAfter), onOff(s.MirrorConfig))
 	if up, total := m.streamTargets(st); up == 0 {
 		title += "  " + sYellow.Render("unavailable: no target connected")
+	} else if up < total && s.Fill {
+		title += "  " + sYellow.Render(fmt.Sprintf("%d of %d targets connected - fill mode needs all of them", up, total))
 	} else if up < total {
 		title += "  " + sYellow.Render(fmt.Sprintf("%d of %d targets connected - backs up to those", up, total))
 	}

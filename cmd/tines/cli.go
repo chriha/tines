@@ -93,6 +93,7 @@ func capacityCols(env *runner.Env, t config.Target, up bool) string {
 // Unix seconds and 0 if unknown; nothing here connects to the target.
 type listedTarget struct {
 	Stream      string       `json:"stream"`
+	Mode        string       `json:"mode"` // mirror or fill
 	Target      string       `json:"target"`
 	Type        string       `json:"type"`
 	LastRun     int64        `json:"last_run"`
@@ -125,7 +126,7 @@ func listJSON(env *runner.Env) error {
 			for _, sz := range ts.Sizes {
 				sizes = append(sizes, listedSize{unix(sz.At), sz.Bytes})
 			}
-			out = append(out, listedTarget{Stream: s.Name, Target: t.Name, Type: t.DisplayType(),
+			out = append(out, listedTarget{Stream: s.Name, Mode: s.Settings.Mode(), Target: t.Name, Type: t.DisplayType(),
 				LastRun: unix(ts.LastRun), LastOK: unix(ts.LastOK), LastStatus: ts.LastStatus, LastMessage: ts.LastMessage,
 				TotalBytes: d.Total, FreeBytes: d.Free, Sizes: sizes})
 		}
@@ -142,7 +143,7 @@ func cmdList(env *runner.Env, args []string) error {
 		return nil
 	}
 	for _, s := range env.Cfg.Streams {
-		fmt.Printf("%s\n  source  %s\n", s.Name, endpoint.Display(s.Source))
+		fmt.Printf("%s  (%s)\n  source  %s\n", s.Name, s.Settings.Mode(), endpoint.Display(s.Source))
 		for _, t := range s.Targets {
 			ts, _ := env.State.Get(s.ID, t.ID)
 			last := "never"
@@ -169,6 +170,9 @@ func cmdRun(env *runner.Env, args []string) error {
 	if st == nil {
 		return fmt.Errorf("no stream named %q", fs.Arg(0))
 	}
+	if st.Settings.Fill && *only != "" {
+		return fmt.Errorf("--target cannot be used with stream %q: in fill mode its targets hold one backup together", st.Name)
+	}
 	ctx, cancel := ctxSignal()
 	defer cancel()
 	lock, err := state.LockStream(st.ID)
@@ -183,17 +187,33 @@ func cmdRun(env *runner.Env, args []string) error {
 		return fmt.Errorf("source: %s", src.Err)
 	}
 	fmt.Printf("  %d files, %s\n", src.Files, human(src.Bytes))
-	var ready []*runner.Prepared
-	for _, t := range st.Targets {
-		if *only != "" && !strings.EqualFold(*only, t.Name) {
-			continue
+	fill := st.Settings.Fill
+	var ps []*runner.Prepared
+	if *only == "" {
+		ps = env.PrepareAll(ctx, *st, src)
+	} else {
+		for _, t := range st.Targets {
+			if strings.EqualFold(*only, t.Name) {
+				ps = append(ps, env.Prepare(ctx, *st, t, src))
+			}
 		}
-		p := env.Prepare(ctx, *st, t, src)
+		if len(ps) == 0 {
+			return fmt.Errorf("stream %q has no target named %q", st.Name, *only)
+		}
+	}
+	var ready []*runner.Prepared
+	blocked := 0
+	for _, p := range ps {
+		t := p.Target
 		fmt.Printf("\nTarget %q  %s\n", t.Name, endpoint.Display(t.Endpoint))
 		for _, b := range p.Blocks {
 			fmt.Println("  ✗ BLOCKED:", b)
 		}
 		if !p.Runnable() {
+			blocked++
+			if !*dry && ctx.Err() == nil {
+				env.RecordBlocked(p)
+			}
 			continue
 		}
 		fmt.Printf("  plan: %d new, %d updated, %d to trash, %s to transfer\n", p.Plan.New(), p.Plan.Updated, p.Plan.Trashed, human(p.Plan.Bytes))
@@ -220,11 +240,17 @@ func cmdRun(env *runner.Env, args []string) error {
 		}
 		if ok {
 			ready = append(ready, p)
+		} else if fill {
+			return fmt.Errorf("fill mode needs every target, but %q was not confirmed; nothing was changed", t.Name)
 		}
 	}
 	if *dry || len(ready) == 0 {
 		if *dry {
 			fmt.Println("\n(dry run - nothing was changed)")
+			return nil
+		}
+		if blocked > 0 {
+			return fmt.Errorf("%d target(s) blocked", blocked)
 		}
 		return nil
 	}
@@ -258,9 +284,38 @@ func cmdRun(env *runner.Env, args []string) error {
 			fmt.Println("  !", w)
 		}
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d target(s) failed", failed)
+	if fill && failed == 0 {
+		if err := env.FinishFill(ctx, ready); err != nil {
+			fmt.Println("  !", err)
+		}
 	}
+	if failed+blocked > 0 {
+		return fmt.Errorf("%d target(s) failed, %d blocked", failed, blocked)
+	}
+	return nil
+}
+
+// cmdMode shows or sets what a stream does with several targets.
+func cmdMode(env *runner.Env, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("usage: tines mode <stream> [mirror|fill]")
+	}
+	st := env.Cfg.Find(args[0])
+	if st == nil {
+		return fmt.Errorf("no stream named %q", args[0])
+	}
+	if len(args) == 2 {
+		switch args[1] {
+		case "mirror", "fill":
+			st.Settings.Fill = args[1] == "fill"
+		default:
+			return fmt.Errorf("unknown mode %q: use mirror (full copy on every target) or fill (next target when one is full)", args[1])
+		}
+		if err := env.Cfg.Save(env.CfgPath); err != nil {
+			return err
+		}
+	}
+	fmt.Println(st.Settings.Mode())
 	return nil
 }
 
