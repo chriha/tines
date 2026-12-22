@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="tines">
+  <rect width="64" height="64" rx="14" fill="#6d28d9"/>
+  <g fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round">
+    <path d="M20 11v14a10 10 0 0 0 10 10h4a10 10 0 0 0 10-10V11"/>
+    <path d="M32 11v24"/>
+  </g>
+  <path fill="#fff" d="M29 34h6l1.6 17.5a4.6 4.6 0 0 1-9.2 0z"/>
+</svg>

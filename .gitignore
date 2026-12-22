@@ -3,6 +3,7 @@ bin/
 *.bak
 .DS_Store
 dist/
+_site/
 secret.key
 *.pem
 .env

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tines: safe, redundant backups from your terminal</title>
+<meta name="description" content="A terminal app that backs up one source to external drives, a NAS, servers and cloud storage. You see the plan before anything is written.">
+<link rel="canonical" href="https://chriha.github.io/tines/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="tines: safe, redundant backups from your terminal">
+<meta property="og:description" content="Back up one source to every drive you have, and see the plan before anything is written.">
+<meta property="og:url" content="https://chriha.github.io/tines/">
+<meta property="og:image" content="https://chriha.github.io/tines/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#6d28d9">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#docs">Skip to documentation</a>
+
+<header class="hero">
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="./"><svg viewBox="16 6 32 52" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"><path d="M20 11v14a10 10 0 0 0 10 10h4a10 10 0 0 0 10-10V11"/><path d="M32 11v24"/></g><path fill="currentColor" d="M29 34h6l1.6 17.5a4.6 4.6 0 0 1-9.2 0z"/></svg>tines</a>
+    <span class="links">
+      <a href="#docs">Docs</a>
+      <a href="https://github.com/chriha/tines/releases">Releases</a>
+      <a href="https://github.com/chriha/tines">GitHub</a>
+    </span>
+  </nav>
+
+  <div class="wrap intro">
+    <h1>Back up one folder to every drive you have</h1>
+    <div>
+      <p>tines is a terminal app that copies one source to as many targets as you like. It shows you the plan first, and moves replaced files to a trash folder instead of deleting them.</p>
+      <div class="install">
+        <code id="cmd">brew install chriha/tines/tines</code>
+        <button type="button" id="copy" hidden>Copy</button>
+      </div>
+      <p class="note">For macOS and Linux. <a href="#install">Other ways to install</a></p>
+    </div>
+  </div>
+
+  <div class="fork" role="img" aria-label="A fork: your files run along the handle and out through three tines to an external drive, a NAS and a cloud bucket">
+    <svg viewBox="0 0 4000 300" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      <path class="handle" d="M0 108 L3480 133 V167 L0 192z"/>
+      <path class="tine" pathLength="1" d="M3470 150H3500C3530 150 3530 40 3600 40H3982"/>
+      <path class="tine" pathLength="1" d="M3470 150H3982"/>
+      <path class="tine" pathLength="1" d="M3470 150H3500C3530 150 3530 260 3600 260H3982"/>
+    </svg>
+    <ul aria-hidden="true"><li>External drive</li><li>NAS</li><li>Cloud bucket</li></ul>
+  </div>
+</header>
+
+<main>
+  <figure class="shot dash">
+    <div class="scroll" tabindex="0" role="region" aria-label="Dashboard screenshot">
+      <img src="dashboard.png" width="2300" height="1096" alt="The tines dashboard. The Photos stream is copying to a desk SSD at 91% and a cloud bucket at 41%, while the home NAS is already in sync and verified.">
+    </div>
+    <figcaption class="wrap">The dashboard during a backup: two targets copying, one already in sync and verified.</figcaption>
+  </figure>
+
+  <section class="wrap plan">
+    <div>
+      <h2>Nothing is written until you say so</h2>
+      <p>Every backup starts with a dry run. You get the list of new, overwritten and trashed files for each target, and then you decide.</p>
+      <p>Wrong disk mounted, source folder suddenly empty, drive unplugged: tines stops and asks, or refuses to run. <a href="#safety-model">Read the safety model</a></p>
+    </div>
+    <img src="plan.png" width="1252" height="1276" loading="lazy" alt="A backup plan listing new, overwritten and trashed files for three targets, titled: nothing has been changed yet.">
+  </section>
+
+  <div class="wrap docs" id="docs">
+    <nav aria-label="Documentation"><!-- toc --></nav>
+    <article><!-- docs --></article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>tines is open source under the <a href="https://github.com/chriha/tines/blob/main/LICENSE">MIT license</a>.</span>
+    <span>Copying is done by <a href="https://rclone.org">rclone</a>.</span>
+    <a href="https://github.com/chriha/tines/issues">Report a problem</a>
+  </div>
+</footer>
+
+<script>
+const b = document.getElementById('copy');
+if (navigator.clipboard) {
+  b.hidden = false;
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(document.getElementById('cmd').textContent); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Copy failed'; }
+    setTimeout(() => b.textContent = 'Copy', 1600);
+  };
+}
+</script>
+</body>
+</html>
