@@ -188,8 +188,8 @@ tines doctor               check the rclone installation
 `--yes` only skips the final "start?" question. It never bypasses a safety
 confirmation; claiming a new target needs `--init-targets` and a large delete
 needs `--allow-mass-delete`. Unattended runs therefore skip anything unusual and
-fail loudly instead of guessing: if a target is blocked (full, not connected, …) or fails, `notify_command` runs and
-the exit code is 1, even if the other targets succeeded.
+fail loudly instead of guessing: if a target is blocked (full, not connected, …), skipped at a confirmation or fails,
+or the source cannot be read, `notify_command` runs and the exit code is 1, even if the other targets succeeded.
 
 `tines list --json` prints one object per target of each stream, for other front ends: the stream's mode, the last run and its outcome,
 the target's capacity and, under `sizes`, how much the backup held after each of the last 60 successful runs.

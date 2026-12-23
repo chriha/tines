@@ -173,6 +173,18 @@ func cmdRun(env *runner.Env, args []string) error {
 	if st.Settings.Fill && *only != "" {
 		return fmt.Errorf("--target cannot be used with stream %q: in fill mode its targets hold one backup together", st.Name)
 	}
+	targets := st.Targets
+	if *only != "" {
+		targets = nil
+		for _, t := range st.Targets {
+			if strings.EqualFold(*only, t.Name) {
+				targets = append(targets, t)
+			}
+		}
+		if len(targets) == 0 {
+			return fmt.Errorf("stream %q has no target named %q", st.Name, *only)
+		}
+	}
 	ctx, cancel := ctxSignal()
 	defer cancel()
 	lock, err := state.LockStream(st.ID)
@@ -184,6 +196,11 @@ func cmdRun(env *runner.Env, args []string) error {
 	fmt.Printf("Stream %q: checking source %s ...\n", st.Name, endpoint.Display(st.Source))
 	src := env.CheckSource(ctx, *st)
 	if !src.OK {
+		if !*dry && ctx.Err() == nil {
+			for _, t := range targets {
+				env.RecordBlocked(&runner.Prepared{Stream: *st, Target: t, Blocks: []string{"source: " + src.Err}})
+			}
+		}
 		return fmt.Errorf("source: %s", src.Err)
 	}
 	fmt.Printf("  %d files, %s\n", src.Files, human(src.Bytes))
@@ -192,17 +209,20 @@ func cmdRun(env *runner.Env, args []string) error {
 	if *only == "" {
 		ps = env.PrepareAll(ctx, *st, src)
 	} else {
-		for _, t := range st.Targets {
-			if strings.EqualFold(*only, t.Name) {
-				ps = append(ps, env.Prepare(ctx, *st, t, src))
-			}
-		}
-		if len(ps) == 0 {
-			return fmt.Errorf("stream %q has no target named %q", st.Name, *only)
+		for _, t := range targets {
+			ps = append(ps, env.Prepare(ctx, *st, t, src))
 		}
 	}
 	var ready []*runner.Prepared
-	blocked := 0
+	blocked, skipped := 0, 0
+	// refused is the error for targets that were not backed up, so that an
+	// unattended run does not exit 0.
+	refused := func() error {
+		if blocked+skipped == 0 {
+			return nil
+		}
+		return fmt.Errorf("%d target(s) blocked, %d skipped", blocked, skipped)
+	}
 	for _, p := range ps {
 		t := p.Target
 		fmt.Printf("\nTarget %q  %s\n", t.Name, endpoint.Display(t.Endpoint))
@@ -235,12 +255,19 @@ func cmdRun(env *runner.Env, args []string) error {
 			if ask(fmt.Sprintf("    type %q to confirm (anything else skips this target): ", n.Expect)) != n.Expect {
 				ok = false
 				fmt.Println("    skipped.")
+				p.Blocks = append(p.Blocks, "not confirmed: "+n.Prompt)
 				break
 			}
 		}
 		if ok {
 			ready = append(ready, p)
-		} else if fill {
+			continue
+		}
+		skipped++
+		if ctx.Err() == nil {
+			env.RecordBlocked(p)
+		}
+		if fill {
 			return fmt.Errorf("fill mode needs every target, but %q was not confirmed; nothing was changed", t.Name)
 		}
 	}
@@ -249,14 +276,11 @@ func cmdRun(env *runner.Env, args []string) error {
 			fmt.Println("\n(dry run - nothing was changed)")
 			return nil
 		}
-		if blocked > 0 {
-			return fmt.Errorf("%d target(s) blocked", blocked)
-		}
-		return nil
+		return refused()
 	}
 	if !*yes && !strings.EqualFold(ask(fmt.Sprintf("\nStart backup to %d target(s)? [y/N] ", len(ready))), "y") {
 		fmt.Println("Aborted.")
-		return nil
+		return refused()
 	}
 	failed := 0
 	for _, p := range ready {
@@ -289,8 +313,8 @@ func cmdRun(env *runner.Env, args []string) error {
 			fmt.Println("  !", err)
 		}
 	}
-	if failed+blocked > 0 {
-		return fmt.Errorf("%d target(s) failed, %d blocked", failed, blocked)
+	if failed+blocked+skipped > 0 {
+		return fmt.Errorf("%d target(s) failed, %d blocked, %d skipped", failed, blocked, skipped)
 	}
 	return nil
 }
