@@ -77,6 +77,34 @@ func TestCronLineKeepsValuesLiteral(t *testing.T) {
 	}
 }
 
+// scheduleOutput returns what "tines schedule <stream>" prints.
+func scheduleOutput(t *testing.T, cfg *config.Config, stream string) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	old := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	cmdErr := cmdSchedule(&runner.Env{Cfg: cfg}, []string{stream})
+
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out), cmdErr
+}
+
+// lastLine returns the crontab line, which follows the comments.
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return lines[len(lines)-1]
+}
+
 func TestScheduleSetsTheRcloneItFound(t *testing.T) {
 	dir := t.TempDir()
 	rclone := filepath.Join(dir, "rclone")
@@ -102,25 +130,14 @@ func TestScheduleSetsTheRcloneItFound(t *testing.T) {
 			t.Chdir(dir)
 			t.Setenv("TINES_RCLONE", tt.env)
 			t.Setenv("PATH", tt.path)
+			t.Setenv("TINES_CONFIG", "")
+			t.Setenv("TINES_STATE_DIR", "")
 			cfg := config.New()
 			cfg.Streams = []config.Stream{{ID: "s1", Name: "s", Settings: config.DefaultSettings()}}
 			cfg.Streams[0].Settings.Schedule = "5 4 * * *"
-			r, w, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer r.Close()
-			old := os.Stdout
-			os.Stdout = w
-			defer func() { os.Stdout = old }()
 
-			err = cmdSchedule(&runner.Env{Cfg: cfg}, []string{"s"})
+			out, err := scheduleOutput(t, cfg, "s")
 
-			w.Close()
-			out, readErr := io.ReadAll(r)
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
 			if tt.wantErr {
 				if err == nil || len(out) != 0 {
 					t.Fatalf("error %v and output %q, want an error and no output", err, out)
@@ -130,11 +147,76 @@ func TestScheduleSetsTheRcloneItFound(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			got := shellWords(t, lines[len(lines)-1], "5 4 * * *")
+			got := shellWords(t, lastLine(out), "5 4 * * *")
 			want := []string{"TINES_RCLONE=" + rclone, exe, "run", "s", "--yes"}
 			if !slices.Equal(got, want) {
 				t.Errorf("words %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestScheduleCarriesTheConfigAndStateDir(t *testing.T) {
+	dir := t.TempDir()
+	// stands in for tines and reports what it was started with
+	fake := filepath.Join(dir, "fake-tines")
+	script := "#!/bin/sh\nprintf '%s\\n' \"${TINES_CONFIG-unset}\" \"${TINES_STATE_DIR-unset}\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, config, stateDir, wantConfig, wantStateDir string
+	}{
+		{name: "neither set", wantConfig: "unset", wantStateDir: "unset"},
+		{
+			name: "spaces", config: "/my cfg/config.yaml", stateDir: "/my state",
+			wantConfig: "/my cfg/config.yaml", wantStateDir: "/my state",
+		},
+		{
+			name: "quotes and percent", config: `/it's "here"/100%.yaml`, stateDir: "/$HOME `id`",
+			wantConfig: `/it's "here"/100%.yaml`, wantStateDir: "/$HOME `id`",
+		},
+		{name: "only config", config: "/c.yaml", wantConfig: "/c.yaml", wantStateDir: "unset"},
+		{name: "only state dir", stateDir: "/s", wantConfig: "unset", wantStateDir: "/s"},
+		{
+			name: "relative paths", config: "c.yaml", stateDir: "my state",
+			wantConfig: filepath.Join(dir, "c.yaml"), wantStateDir: filepath.Join(dir, "my state"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(dir)
+			t.Setenv("TINES_RCLONE", fake) // any executable will do
+			t.Setenv("TINES_CONFIG", tt.config)
+			t.Setenv("TINES_STATE_DIR", tt.stateDir)
+			cfg := config.New()
+			cfg.Streams = []config.Stream{{ID: "s1", Name: "s", Settings: config.DefaultSettings()}}
+			cfg.Streams[0].Settings.Schedule = "5 4 * * *"
+			out, err := scheduleOutput(t, cfg, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, ok := strings.CutPrefix(lastLine(out), "5 4 * * * ")
+			if !ok {
+				t.Fatalf("no crontab line in %q", out)
+			}
+			cmd, real := cronCommand(t, cmd), " "+shellQuote(exe)+" "
+			if !strings.Contains(cmd, real) {
+				t.Fatalf("%q does not run %q", cmd, exe)
+			}
+			cmd = strings.Replace(cmd, real, " "+shellQuote(fake)+" ", 1)
+
+			got, err := exec.Command("/usr/bin/env", "-i", "/bin/sh", "-c", cmd).Output()
+			if err != nil {
+				t.Fatalf("running %q: %v", cmd, err)
+			}
+
+			if want := tt.wantConfig + "\n" + tt.wantStateDir + "\n"; string(got) != want {
+				t.Errorf("run got %q, want %q", got, want)
 			}
 		})
 	}

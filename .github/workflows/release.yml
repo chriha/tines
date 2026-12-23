@@ -3,10 +3,29 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
+  # installs rclone as root, so it runs without write access or release secrets
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install rclone
+        run: |
+          scripts/install-rclone.sh
+          rclone version
+      - run: go vet ./...
+      - run: go test ./...
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -14,13 +33,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: install rclone
-        shell: bash # pipefail: a failed download fails the step
-        run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
-          rclone version
-      - run: go vet ./...
-      - run: go test ./...
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser

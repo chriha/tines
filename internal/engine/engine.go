@@ -750,17 +750,37 @@ func Verify(ctx context.Context, src, dst string, s config.Settings, only []stri
 			note()
 		}
 	}
-	err = cmd.Wait()
-	if err != nil && ctx.Err() != nil {
-		return v, ctx.Err()
+	scanErr := sc.Err()
+	if scanErr != nil {
+		// rclone would block on the unread rest of its output. Draining is
+		// best effort: scanErr is what gets reported.
+		io.Copy(io.Discard, stdout)
+	}
+	waitErr := cmd.Wait()
+	return v, checkErr(v, ctx.Err(), scanErr, waitErr, errb.String())
+}
+
+// checkErr reports why the output of `rclone check` is not a complete result.
+func checkErr(v VerifyResult, ctxErr, scanErr, waitErr error, stderr string) error {
+	if scanErr == nil && waitErr == nil {
+		return nil
+	}
+	if ctxErr != nil {
+		return ctxErr
+	}
+	if scanErr != nil {
+		return fmt.Errorf("reading rclone check output: %w", scanErr)
+	}
+	var ee *exec.ExitError
+	if !errors.As(waitErr, &ee) {
+		return waitErr
 	}
 	// exit 1 means differences were found, but rclone also uses it for fatal
 	// errors: it is only a result if the output reports a problem.
-	var ee *exec.ExitError
-	if err != nil && errors.As(err, &ee) && (ee.ExitCode() != 1 || v.OK()) {
-		return v, &exitErr{ee.ExitCode(), errTail(errb.String())}
+	if ee.ExitCode() != 1 || v.OK() {
+		return &exitErr{ee.ExitCode(), errTail(stderr)}
 	}
-	return v, nil
+	return nil
 }
 
 // ---- source preview ----------------------------------------------------

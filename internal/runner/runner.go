@@ -224,6 +224,7 @@ func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, sr
 	trash := engine.Join(t.Spec, engine.TrashDir+"/"+p.RunID)
 	plan, err := engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings, nil)
 	if err != nil && !(engine.Code(err) == engine.CodeDirNotFound && p.writeMarker) {
+		e.recordUnknown(st, t)
 		p.Blocks = append(p.Blocks, "could not compute plan: "+err.Error())
 		return p
 	}
@@ -511,8 +512,12 @@ func (e *Env) Check(ctx context.Context, st config.Stream, t config.Target) (eng
 	return plan, nil
 }
 
-// Verify compares content and stores the result.
+// Verify compares content and stores the result. An unmounted volume fails
+// first and stores nothing, as in Check.
 func (e *Env) Verify(ctx context.Context, st config.Stream, t config.Target) (engine.VerifyResult, error) {
+	if dir, bad := endpoint.UnmountedVolume(t.Spec); bad {
+		return engine.VerifyResult{}, fmt.Errorf("volume %s is not mounted", dir)
+	}
 	var v engine.VerifyResult
 	var err error
 	if st.Settings.Fill {

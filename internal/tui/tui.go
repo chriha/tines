@@ -3,9 +3,13 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -85,6 +89,7 @@ type model struct {
 	capTried map[string]time.Time // last capacity read attempt per target
 	forceCap map[string]bool      // read capacity on the next ping regardless of age
 	running  map[string]context.CancelFunc
+	runWG    sync.WaitGroup // the goroutines of the running backups
 	ch       chan tea.Msg
 
 	msg     string
@@ -135,11 +140,37 @@ func Run(env *runner.Env, wizard bool) error {
 	if wizard || len(env.Cfg.Streams) == 0 {
 		m.startWizard(nil)
 	}
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// Signals end the program through ctx only: Bubble Tea's handler knows no
+	// SIGHUP and can deadlock with a cancelled context. Staying registered until
+	// the runs have stopped keeps a second signal from killing tines before rclone.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	m.stopRuns()
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil // asked to quit by a signal
+	}
+	return err
+}
+
+// stopRuns cancels the running backups and waits for them: the stream locks are
+// released when the process exits, and rclone must not outlive them.
+func (m *model) stopRuns() {
 	for _, c := range m.running {
 		c()
 	}
-	return err
+	done := make(chan struct{})
+	go func() {
+		m.runWG.Wait()
+		close(done)
+	}()
+	for {
+		select {
+		case <-m.ch: // nothing else reads it now, and a run must not block on it
+		case <-done:
+			return
+		}
+	}
 }
 
 func (m *model) Init() tea.Cmd {
@@ -623,6 +654,7 @@ func (m *model) launch() tea.Cmd {
 		}
 		m.runs[p.Target.ID] = &runView{Phase: phase}
 	}
+	m.runWG.Add(1)
 	go func() {
 		var err error
 		if st.Settings.Fill { // one after another; outdated copies go last
@@ -645,6 +677,7 @@ func (m *model) launch() tea.Cmd {
 			wg.Wait()
 		}
 		lock.Unlock()
+		m.runWG.Done()
 		m.ch <- finishedMsg{st.ID, err}
 	}()
 	m.say(fmt.Sprintf("backup started to %d target(s)", len(go_)))
@@ -746,12 +779,7 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 	}
 	old := *st
 	st.Name = f.value("name")
-	var ex []string
-	for _, p := range strings.Split(f.value("excludes"), ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			ex = append(ex, p)
-		}
-	}
+	ex := splitExcludes(f.value("excludes"))
 	st.Settings = config.Settings{Fill: f.flag("fill"), Excludes: ex, BandwidthLimit: f.value("bw"), Checksum: f.flag("checksum"), Transfers: tr,
 		TrashRetentionDays: ret, MaxDeletePercent: md, VerifyAfter: f.flag("verify"), MirrorConfig: f.flag("mirror"),
 		NotifyCommand: f.value("notify"), Schedule: f.value("schedule")}
@@ -765,6 +793,37 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 	}
 	m.screen = scDash
 	return nil
+}
+
+// splitExcludes splits the comma separated excludes field into patterns. A
+// comma that belongs to a pattern stays: inside {a,b} or [,], or escaped (\,).
+func splitExcludes(s string) []string {
+	var out []string
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	start, braces, class := 0, 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case class:
+			class = c != ']'
+		case c == '[':
+			class = true
+		case c == '{':
+			braces++
+		case c == '}' && braces > 0:
+			braces--
+		case c == ',' && braces == 0:
+			add(s[start:i])
+			start = i + 1
+		}
+	}
+	add(s[start:])
+	return out
 }
 
 func (m *model) openDeleteMenu(st *config.Stream) {

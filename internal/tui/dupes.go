@@ -136,8 +136,11 @@ func (m *model) onDupScan(s dupScanMsg) {
 	}
 	v.loading, v.skipped = false, s.skipped
 	if s.err != nil {
-		v.err = s.err.Error()
-		return
+		if len(s.groups) == 0 {
+			v.err = s.err.Error()
+			return
+		}
+		m.fail(trunc(s.err.Error(), max(m.w-6, 20))) // keep what was found
 	}
 	v.groups = s.groups
 	v.rebuild()
