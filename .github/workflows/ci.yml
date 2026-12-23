@@ -15,9 +15,8 @@ jobs:
         with:
           go-version-file: go.mod
       - name: install rclone
-        shell: bash # pipefail: a failed download fails the step
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          scripts/install-rclone.sh
           rclone version
       - run: go vet ./...
       - run: go test ./...
