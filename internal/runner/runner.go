@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -321,7 +322,43 @@ type Result struct {
 	Warnings []string
 }
 
-// Execute performs the sync for a prepared (and confirmed) target.
+// recheck prepares p again, just before it is synced, and tells why the run
+// the user confirmed may no longer be executed: a drive can be swapped or files
+// can change while the plan is on screen. Empty means nothing changed.
+func (e *Env) recheck(ctx context.Context, p *Prepared) string {
+	st, src := p.Stream, e.CheckSource(ctx, p.Stream)
+	var now *Prepared
+	if st.Settings.Fill { // the targets depend on each other
+		for _, o := range e.PrepareAll(ctx, st, src) {
+			if o.Target.ID == p.Target.ID {
+				now = o
+			}
+		}
+	} else {
+		now = e.Prepare(ctx, st, p.Target, src)
+	}
+	switch {
+	case now == nil:
+		return "blocked: the target is no longer part of the stream"
+	case !now.Runnable():
+		return "blocked: " + strings.Join(now.Blocks, "; ")
+	case !p.sameRun(now):
+		return "source or target changed since the plan was shown; nothing was synced, run again"
+	}
+	return ""
+}
+
+// sameRun reports whether q does what p does and needs the same confirmations.
+// Sizes are left out: a file that keeps growing must not stop every backup, and
+// preparing q has already checked that it still fits.
+func (p *Prepared) sameRun(q *Prepared) bool {
+	return p.writeMarker == q.writeMarker &&
+		slices.EqualFunc(p.Needs, q.Needs, func(a, b Need) bool { return a.Kind == b.Kind }) &&
+		slices.EqualFunc(p.Plan.Files, q.Plan.Files, func(a, b engine.Change) bool { return a.Op == b.Op && a.Path == b.Path })
+}
+
+// Execute performs the sync for a prepared (and confirmed) target. It first
+// prepares the target again and refuses if the run would differ.
 // The caller must hold the stream lock and must have satisfied every Need.
 func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)) (res Result) {
 	st, t := p.Stream, p.Target
@@ -349,6 +386,9 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 	}()
 	if !p.Runnable() {
 		return Result{Message: "blocked: " + strings.Join(p.Blocks, "; ")}
+	}
+	if why := e.recheck(ctx, p); why != "" {
+		return Result{Message: why}
 	}
 	if p.writeMarker {
 		m := Marker{"tines", 1, st.ID, st.Name, t.ID, time.Now().UTC()}

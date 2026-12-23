@@ -31,7 +31,7 @@ around making those mistakes hard to make.
 
 | Guard | What it does |
 |---|---|
-| **Plan first** | Every run starts with a dry run that lists what will be copied, overwritten and trashed. Nothing is written until you confirm. |
+| **Plan first** | Every run starts with a dry run that lists what will be copied, overwritten and trashed. Nothing is written until you confirm, and the run is refused if source or target changed since. |
 | **Trash, not delete** | Files that are overwritten or removed on a target are *moved* to `<target>/.tines-trash/<timestamp>/`. Trash is only pruned after your retention period (default 90 days). |
 | **Target markers** | A target gets a `.tines-target.json` marker. `tines` refuses to write into a folder with a marker from a different stream (if it carries this stream's ID or name, as after re-adding a stream or target, you can type `reclaim`), and into a non-empty folder without a marker unless you type `adopt`. |
 | **Unplugged drive detection** | A missing `/Volumes/X` (or `/media/...`) is never silently recreated on your boot disk. |

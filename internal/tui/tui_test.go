@@ -370,3 +370,56 @@ func TestFillModeCanBeSwitchedOnAndRuns(t *testing.T) {
 		t.Error("a file that fits on the first target must not be copied to the second")
 	}
 }
+
+func TestStreamIsLockedFromPreparingToTheEndOfThePlan(t *testing.T) {
+	key := func(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+	tests := []struct {
+		name  string
+		leave func(m *model)
+	}{
+		{"cancelled while preparing", func(m *model) { m.onKey(key("q")) }},
+		{"nothing to run", func(m *model) {
+			m.Update(prepMsg{"s3", nil})
+			m.onKey(key("y"))
+		}},
+		{"replaced by the verification result", func(m *model) {
+			m.verifyPending = 1
+			m.Update(verifyMsg{tid: "tu"})
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := testModel(t)
+			m.sel = 2
+
+			m.startPrepare(*m.stream())
+
+			if l, err := state.LockStream("s3"); err == nil {
+				l.Unlock()
+				t.Fatal("the stream must be locked while preparing")
+			}
+			tc.leave(m)
+			l, err := state.LockStream("s3")
+			if err != nil {
+				t.Fatalf("lock not released: %v", err)
+			}
+			l.Unlock()
+		})
+	}
+}
+
+func TestRunningStreamIsNotPrepared(t *testing.T) {
+	m, _ := testModel(t)
+	m.sel = 2
+	l, err := state.LockStream("s3") // as held by another tines process
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Unlock()
+
+	cmd := m.startPrepare(*m.stream())
+
+	if cmd != nil || !m.msgErr || m.screen != scDash {
+		t.Fatalf("locked stream must not be prepared (msg=%q)", m.msg)
+	}
+}
