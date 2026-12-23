@@ -250,7 +250,8 @@ func (e *Env) RecordBlocked(p *Prepared) {
 
 // checkSpace blocks the run when the target cannot hold what the plan copies.
 // Overwritten and removed files are moved to the target's trash, not freed, so
-// the full size of everything copied has to fit.
+// the full size of everything copied has to fit. Expired trash counts as free:
+// Execute prunes it before it syncs.
 func (e *Env) checkSpace(ctx context.Context, t config.Target, p *Prepared) {
 	need := p.Plan.Bytes
 	if need == 0 {
@@ -260,6 +261,9 @@ func (e *Env) checkSpace(ctx context.Context, t config.Target, p *Prepared) {
 	if !ok {
 		p.Warnings = append(p.Warnings, fmt.Sprintf("could not determine free space on the target; %s will be written", humanSize(need)))
 		return
+	}
+	if need > free-free/10 { // only measure the trash when it matters
+		free += expiredTrashSize(ctx, t.Spec, p.Stream.Settings.TrashRetentionDays)
 	}
 	p.Free, p.FreeKnown = free, true
 	switch {
@@ -327,6 +331,8 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 			return Result{Message: "could not write target marker: " + err.Error()}
 		}
 	}
+	// Before the sync: the space check counted on this room.
+	pruned := pruneTrash(ctx, t.Spec, st.Settings.TrashRetentionDays)
 	var only []string // nil: the whole source
 	if p.share != nil {
 		only = p.share.files
@@ -353,10 +359,8 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 		}
 		res.Message += fmt.Sprintf(", verified %d files", v.Same)
 	}
-	if days := st.Settings.TrashRetentionDays; days > 0 {
-		if n := pruneTrash(ctx, t.Spec, days); n > 0 {
-			res.Message += fmt.Sprintf(", pruned %d old trash run(s)", n)
-		}
+	if pruned > 0 {
+		res.Message += fmt.Sprintf(", pruned %d old trash run(s)", pruned)
 	}
 	if st.Settings.MirrorConfig {
 		if err := e.MirrorConfig(ctx, t); err != nil {
@@ -366,21 +370,44 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 	return res
 }
 
-// pruneTrash removes trash run folders older than the retention period.
-func pruneTrash(ctx context.Context, targetSpec string, days int) int {
-	dirs, err := engine.ListDirs(ctx, engine.Join(targetSpec, engine.TrashDir))
+// expiredTrash lists the trash run folders older than the retention period.
+func expiredTrash(ctx context.Context, targetSpec string, days int) []string {
+	if days <= 0 { // keep forever
+		return nil
+	}
+	trash := engine.Join(targetSpec, engine.TrashDir)
+	dirs, err := engine.ListDirs(ctx, trash)
 	if err != nil {
-		return 0
+		return nil
 	}
 	sort.Strings(dirs)
 	cutoff := time.Now().UTC().AddDate(0, 0, -days)
-	n := 0
+	var old []string
 	for _, d := range dirs {
 		ts, err := time.Parse("20060102-150405", d) // only ever touch folders named by us
-		if err != nil || !ts.Before(cutoff) {
-			continue
+		if err == nil && ts.Before(cutoff) {
+			old = append(old, engine.Join(trash, d))
 		}
-		if engine.Purge(ctx, engine.Join(targetSpec, engine.TrashDir+"/"+d)) == nil {
+	}
+	return old
+}
+
+// expiredTrashSize is the room pruneTrash is going to free. A folder that cannot
+// be measured counts as empty, so the space check stays on the safe side.
+func expiredTrashSize(ctx context.Context, targetSpec string, days int) (n int64) {
+	for _, d := range expiredTrash(ctx, targetSpec, days) {
+		if sz, err := engine.Size(ctx, d, nil); err == nil {
+			n += sz.Bytes
+		}
+	}
+	return n
+}
+
+// pruneTrash removes trash run folders older than the retention period.
+func pruneTrash(ctx context.Context, targetSpec string, days int) int {
+	n := 0
+	for _, d := range expiredTrash(ctx, targetSpec, days) {
+		if engine.Purge(ctx, d) == nil {
 			n++
 		}
 	}
