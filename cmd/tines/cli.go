@@ -1,16 +1,18 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chriha/tines/internal/config"
@@ -46,14 +48,51 @@ func newEnv() (*runner.Env, error) {
 	return &runner.Env{Cfg: cfg, CfgPath: p, State: st}, nil
 }
 
+// ctxSignal is cancelled by Ctrl+C, kill and a closing terminal, so that rclone
+// is stopped before the stream lock is released.
 func ctxSignal() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup: stays ignored
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
 }
 
-func ask(prompt string) string {
+var errInterrupted = errors.New("interrupted, nothing was changed")
+
+// ask prints prompt and reads the answer from stdin, or returns errInterrupted
+// when ctx is cancelled first.
+func ask(ctx context.Context, prompt string) (string, error) {
 	fmt.Print(prompt)
-	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.TrimSpace(s)
+	line := make(chan string, 1)
+	// A read from stdin cannot be cancelled: on interrupt it stays blocked until
+	// the process exits.
+	go func(in io.Reader) { line <- readLine(in) }(os.Stdin)
+	select {
+	case s := <-line:
+		if ctx.Err() == nil {
+			return strings.TrimSpace(s), nil
+		}
+	case <-ctx.Done():
+	}
+	fmt.Println()
+	return "", errInterrupted
+}
+
+// readLine reads up to the next newline and not a byte further, so that piped
+// answers stay in r for later prompts. A read error ends the line.
+func readLine(r io.Reader) string {
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n > 0 && b[0] != '\n' {
+			line = append(line, b[0])
+		}
+		if err != nil || n > 0 && b[0] == '\n' {
+			return string(line)
+		}
+	}
 }
 
 // cmdTargets lists registered targets: connection, type and capacity. Every
@@ -254,7 +293,11 @@ func cmdRun(env *runner.Env, args []string) error {
 			case *dry:
 				continue
 			}
-			if ask(fmt.Sprintf("    type %q to confirm (anything else skips this target): ", n.Expect)) != n.Expect {
+			answer, err := ask(ctx, fmt.Sprintf("    type %q to confirm (anything else skips this target): ", n.Expect))
+			if err != nil {
+				return err
+			}
+			if answer != n.Expect {
 				ok = false
 				fmt.Println("    skipped.")
 				p.Blocks = append(p.Blocks, "not confirmed: "+n.Prompt)
@@ -280,9 +323,15 @@ func cmdRun(env *runner.Env, args []string) error {
 		}
 		return refused()
 	}
-	if !*yes && !strings.EqualFold(ask(fmt.Sprintf("\nStart backup to %d target(s)? [y/N] ", len(ready))), "y") {
-		fmt.Println("Aborted.")
-		return refused()
+	if !*yes {
+		answer, err := ask(ctx, fmt.Sprintf("\nStart backup to %d target(s)? [y/N] ", len(ready)))
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(answer, "y") {
+			fmt.Println("Aborted.")
+			return refused()
+		}
 	}
 	failed := 0
 	for _, p := range ready {
@@ -380,12 +429,17 @@ func cmdVerify(env *runner.Env, args []string) error {
 }
 
 func cmdStatus(env *runner.Env, args []string) error {
+	streams := env.Cfg.Streams
+	if len(args) > 0 {
+		st := env.Cfg.Find(args[0])
+		if st == nil {
+			return fmt.Errorf("no stream named %q", args[0])
+		}
+		streams = []config.Stream{*st}
+	}
 	ctx, cancel := ctxSignal()
 	defer cancel()
-	for _, s := range env.Cfg.Streams {
-		if len(args) > 0 && !strings.EqualFold(args[0], s.Name) {
-			continue
-		}
+	for _, s := range streams {
 		d, err := runner.Ping(ctx, s.Source.Spec)
 		fmt.Printf("%s  source %s\n", s.Name, connStr(d, err))
 		for _, t := range s.Targets {
