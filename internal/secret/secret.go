@@ -55,6 +55,10 @@ var useKeychain = func() bool {
 // security runs the macOS security tool.
 var security = func(args ...string) ([]byte, error) { return exec.Command("security", args...).Output() }
 
+// securityInput runs a command that security reads from stdin, which keeps its
+// arguments off the process list.
+var securityInput = func(command string) ([]byte, error) { return nil, errors.New("not implemented") }
+
 // Exit statuses of the security tool: the low byte of the Keychain's OSStatus.
 const (
 	kcNotFound  = 44 // errSecItemNotFound
