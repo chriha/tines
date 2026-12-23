@@ -120,6 +120,16 @@ type planView struct {
 	ps        []*runner.Prepared
 	queue     []needRef
 	skipped   map[int]bool
+	lock      *state.Lock // held from preparing until the run ends
+}
+
+// dropPlan abandons the plan, if any, and releases its stream.
+func (m *model) dropPlan() {
+	if m.plan != nil {
+		m.plan.cancel()
+		m.plan.lock.Unlock()
+		m.plan = nil
+	}
 }
 
 type needRef struct{ pi, ni int }
@@ -523,10 +533,15 @@ func (m *model) startPrepare(st config.Stream) tea.Cmd {
 		m.fail("this stream is already running")
 		return nil
 	}
+	lock, err := state.LockStream(st.ID)
+	if err != nil {
+		m.fail(err.Error())
+		return nil
+	}
 	m.prepSeq++
 	seq := m.prepSeq
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	m.plan = &planView{stream: st, seq: seq, cancel: cancel, preparing: true, skipped: map[int]bool{}}
+	m.plan = &planView{stream: st, seq: seq, cancel: cancel, preparing: true, skipped: map[int]bool{}, lock: lock}
 	m.screen = scPlan
 	env := m.env
 	return func() tea.Msg {
@@ -548,8 +563,8 @@ func (m *model) planKey(k tea.KeyMsg) tea.Cmd {
 	pv := m.plan
 	switch k.String() {
 	case "esc", "q", "n":
-		pv.cancel()
-		m.screen, m.plan = scDash, nil
+		m.screen = scDash
+		m.dropPlan()
 		return nil
 	case "y", "enter":
 		if pv.preparing {
@@ -614,26 +629,25 @@ func (m *model) launch() tea.Cmd {
 		}
 	}
 	m.screen = scDash
-	m.plan = nil
 	if len(go_) == 0 {
+		m.dropPlan()
 		m.fail("nothing to run - no target passed all safety checks")
 		return nil
 	}
 	st := pv.stream
 	if st.Settings.Fill && len(go_) < len(pv.ps) {
+		m.dropPlan()
 		m.fail("fill mode needs every target - nothing was changed")
 		return nil
 	}
 	// here, not in the run goroutines: the UI may edit the config while they sync
 	if err := m.env.SnapshotConfig(go_); err != nil {
+		m.dropPlan()
 		m.fail("could not copy the config: " + err.Error())
 		return nil
 	}
-	lock, err := state.LockStream(st.ID)
-	if err != nil {
-		m.fail(err.Error())
-		return nil
-	}
+	lock := pv.lock
+	m.plan = nil // the run owns the lock from here on
 	ctx, cancel := context.WithCancel(context.Background())
 	m.running[st.ID] = cancel
 	run := func(p *runner.Prepared) bool {
@@ -720,6 +734,7 @@ func (m *model) onVerify(v verifyMsg) tea.Cmd {
 	m.verifyPending--
 	if m.verifyPending == 0 {
 		m.info = append([]string{sBold.Render("Verification result"), ""}, m.verifyOut...)
+		m.dropPlan() // the result takes over the screen of a plan in the making
 		m.screen = scInfo
 		m.msg = ""
 	}

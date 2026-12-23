@@ -106,7 +106,7 @@ func TestExpiredTrashIsPrunedBeforeTheSync(t *testing.T) {
 	write(t, filepath.Join(src, "a.txt"), "A")
 	expired, recent := trashRun(t, dst, 60, 1), trashRun(t, dst, 10, 1)
 	p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
-	fakeRclone(t, `[ "$1" = sync ] && exit 1`)
+	fakeRclone(t, `case "$1 $*" in *--dry-run*) ;; sync*) exit 1;; esac`)
 
 	if res := env.Execute(ctx, p, nil); res.OK {
 		t.Fatal("the sync was made to fail")
