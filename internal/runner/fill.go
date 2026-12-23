@@ -270,6 +270,7 @@ func (e *Env) prepareFill(ctx context.Context, st config.Stream, src SourceInfo)
 	shares, left, err := e.planFill(ctx, st)
 	for i, p := range ps {
 		if err != nil {
+			e.recordUnknown(st, p.Target)
 			p.Blocks = append(p.Blocks, "could not compute plan: "+err.Error())
 			continue
 		}
