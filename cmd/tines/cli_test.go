@@ -165,9 +165,8 @@ func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
 }
 
 func TestUnattendedRunNeverReclaimsATarget(t *testing.T) {
-	if _, err := engine.Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := engine.Available()
+	rclonetest.Require(t, rcloneErr)
 	t.Setenv("TINES_STATE_DIR", t.TempDir())
 	noInput(t)
 	src, dst := t.TempDir(), t.TempDir()
