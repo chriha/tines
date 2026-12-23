@@ -110,13 +110,18 @@ func (e *Env) classify(ctx context.Context, st config.Stream, t config.Target, p
 	}
 	var m *Marker
 	if ds != engine.DirMissing {
-		if b, err := engine.ReadFile(ctx, engine.Join(t.Spec, engine.MarkerName)); err == nil {
+		b, err := engine.ReadFile(ctx, engine.Join(t.Spec, engine.MarkerName))
+		switch code := engine.Code(err); {
+		case err == nil:
 			m = &Marker{}
 			if json.Unmarshal(b, m) != nil || m.Tool != "tines" {
 				m = nil
 				p.Blocks = append(p.Blocks, "target has an unreadable "+engine.MarkerName+"; refusing to touch it")
 				return true
 			}
+		case code != engine.CodeDirNotFound && code != engine.CodeFileNotFound:
+			p.Blocks = append(p.Blocks, "could not read "+engine.MarkerName+" on the target: "+err.Error())
+			return true
 		}
 	}
 	switch {
