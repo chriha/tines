@@ -188,8 +188,8 @@ tines doctor               check the rclone installation
 `--yes` only skips the final "start?" question. It never bypasses a safety
 confirmation; claiming a new target needs `--init-targets` and a large delete
 needs `--allow-mass-delete`. Unattended runs therefore skip anything unusual and
-fail loudly instead of guessing: if a target is blocked (full, not connected, …) or fails, `notify_command` runs and
-the exit code is 1, even if the other targets succeeded.
+fail loudly instead of guessing: if a target is blocked (full, not connected, …), skipped at a confirmation or fails,
+or the source cannot be read, `notify_command` runs and the exit code is 1, even if the other targets succeeded.
 
 A delete is large when it exceeds the stream's `max_delete_percent` of the files on the target (`0` turns the check off).
 Up to 10 files are never treated as large, even if they are everything on the target. If the size of the target cannot be

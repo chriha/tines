@@ -1,0 +1,165 @@
+package main
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/chriha/tines/internal/config"
+	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/runner"
+	"github.com/chriha/tines/internal/state"
+)
+
+// notifications returns a notify_command and a reader for the messages it
+// sends. A FIFO lets the test wait for the detached command without polling.
+func notifications(t *testing.T) (string, func(n int) []string) {
+	t.Helper()
+	fifo := filepath.Join(t.TempDir(), "notify")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(fifo, os.O_RDWR, 0) // read-write: never blocks, never EOF
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stop = "stop"
+	lines, done := make(chan string, 16), make(chan struct{})
+	go func() {
+		defer close(done)
+		for s := bufio.NewScanner(f); s.Scan() && s.Text() != stop; {
+			lines <- s.Text()
+		}
+	}()
+	// Close does not interrupt a FIFO read on macOS, so end the reader by a line.
+	t.Cleanup(func() {
+		if _, err := f.WriteString(stop + "\n"); err != nil {
+			t.Error(err)
+		} else {
+			<-done
+		}
+		f.Close()
+	})
+	next := func(n int) []string {
+		t.Helper()
+		var got []string
+		for len(got) < n {
+			select {
+			case l := <-lines:
+				got = append(got, l)
+			case <-time.After(10 * time.Second): // only reached when the test fails
+				t.Fatalf("got %d of %d notifications: %q", len(got), n, got)
+			}
+		}
+		return got
+	}
+	return `echo "$TINES_STATUS $TINES_MESSAGE" > '` + fifo + `'`, next
+}
+
+// noInput answers every prompt with end of file, as under cron.
+func noInput(t *testing.T) {
+	t.Helper()
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old; f.Close() })
+}
+
+func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
+	if _, err := engine.Available(); err != nil {
+		t.Skip("rclone not installed")
+	}
+	const (
+		unconfirmed = "blocked: not confirmed: "
+		noSource    = "blocked: source: "
+	)
+	tests := []struct {
+		name          string
+		args          []string
+		fill          bool
+		missingSource bool
+		claimed       bool // target one is already this stream's and is backed up
+		wantErr       string
+		recorded      map[string]string // target id to message prefix
+	}{
+		{name: "skipped targets", args: []string{"--yes"}, wantErr: "2 skipped",
+			recorded: map[string]string{"t1": unconfirmed, "t2": unconfirmed}},
+		{name: "one target skipped, one backed up", args: []string{"--yes"}, claimed: true, wantErr: "1 skipped",
+			recorded: map[string]string{"t2": unconfirmed}},
+		{name: "skipped target in fill mode", args: []string{"--yes"}, fill: true, wantErr: "was not confirmed",
+			recorded: map[string]string{"t1": unconfirmed}},
+		{name: "source unavailable", args: []string{"--yes"}, missingSource: true, wantErr: "source: ",
+			recorded: map[string]string{"t1": noSource, "t2": noSource}},
+		{name: "source unavailable, one target selected", args: []string{"--yes", "--target", "two"}, missingSource: true, wantErr: "source: ",
+			recorded: map[string]string{"t2": noSource}},
+		{name: "source unavailable in a dry run", args: []string{"--dry-run"}, missingSource: true, wantErr: "source: "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TINES_STATE_DIR", t.TempDir())
+			noInput(t)
+			notify, next := notifications(t)
+			d := t.TempDir()
+			local := func(name string) config.Endpoint {
+				p := filepath.Join(d, name)
+				if err := os.MkdirAll(p, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return config.Endpoint{Kind: "local", Spec: p}
+			}
+			st := config.Stream{ID: "s1", Name: "s", Source: local("src"), Settings: config.DefaultSettings(),
+				Targets: []config.Target{{ID: "t1", Name: "one", Endpoint: local("one")}, {ID: "t2", Name: "two", Endpoint: local("two")}}}
+			st.Settings.Fill, st.Settings.NotifyCommand = tt.fill, notify
+			if tt.missingSource {
+				st.Source.Spec = filepath.Join(d, "gone")
+			} else if err := os.WriteFile(filepath.Join(st.Source.Spec, "a.txt"), []byte("A"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tt.claimed {
+				marker := `{"tool":"tines","version":1,"stream_id":"s1","target_id":"t1"}`
+				if err := os.WriteFile(filepath.Join(st.Targets[0].Spec, engine.MarkerName), []byte(marker), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.New()
+			cfg.Streams = []config.Stream{st}
+			store, err := state.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := &runner.Env{Cfg: cfg, State: store}
+
+			err = cmdRun(env, append([]string{"s"}, tt.args...))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error %v, want one containing %q", err, tt.wantErr)
+			}
+			for _, tg := range st.Targets {
+				ts, _ := store.Get(st.ID, tg.ID)
+				want, ok := tt.recorded[tg.ID]
+				switch {
+				case tt.claimed && tg.ID == "t1":
+					if ts.LastStatus != "ok" {
+						t.Errorf("%s: recorded %q %q, want ok", tg.Name, ts.LastStatus, ts.LastMessage)
+					}
+				case !ok && ts.LastStatus != "":
+					t.Errorf("%s: recorded %q %q, want nothing", tg.Name, ts.LastStatus, ts.LastMessage)
+				case ok && (ts.LastStatus != "failed" || !strings.HasPrefix(ts.LastMessage, want)):
+					t.Errorf("%s: recorded %q %q, want failed %q...", tg.Name, ts.LastStatus, ts.LastMessage, want)
+				}
+			}
+			got := strings.Join(next(len(tt.recorded)), "\n")
+			for _, tg := range st.Targets {
+				if want, ok := tt.recorded[tg.ID]; ok && !strings.Contains(got, "failed "+tg.Name+": "+want) {
+					t.Errorf("no notification for %s in %q", tg.Name, got)
+				}
+			}
+		})
+	}
+}
