@@ -723,9 +723,10 @@ func Verify(ctx context.Context, src, dst string, s config.Settings, only []stri
 	if err != nil && ctx.Err() != nil {
 		return v, ctx.Err()
 	}
-	// exit 1 just means differences were found; that is a valid result.
+	// exit 1 means differences were found, but rclone also uses it for fatal
+	// errors: it is only a result if the output reports a problem.
 	var ee *exec.ExitError
-	if err != nil && errors.As(err, &ee) && ee.ExitCode() != 1 {
+	if err != nil && errors.As(err, &ee) && (ee.ExitCode() != 1 || v.OK()) {
 		return v, &exitErr{ee.ExitCode(), errTail(errb.String())}
 	}
 	return v, nil
