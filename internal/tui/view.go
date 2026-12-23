@@ -77,7 +77,8 @@ const helpText = `• Every run starts with a dry-run plan. Nothing is written u
   only after your retention period.
 • Each target holds a .tines-target.json marker. tines refuses to write to
   a folder that has no marker (unless you type "init" / "adopt") or that
-  belongs to a different stream.
+  belongs to a different stream. A marker left by an earlier setup of the
+  same stream can be taken over by typing "reclaim".
 • Unplugged drives are detected, so a missing /Volumes/X is never silently
   recreated on your boot disk.
 • Mass-delete tripwire: a plan that would trash more than N% of a target needs

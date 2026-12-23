@@ -27,6 +27,9 @@ const (
 	NeedAdopt       NeedKind = "adopt"  // target dir has foreign content
 	NeedMassDelete  NeedKind = "delete" // plan trashes a suspicious share of the target
 	NeedEmptySource NeedKind = "empty"  // source has no files
+	// NeedReclaim: the marker carries the stream's ID or name, but is not this
+	// stream's and target's, as after either was added again.
+	NeedReclaim NeedKind = "reclaim"
 )
 
 // Need is an explicit, typed confirmation the user must give before a target may be written.
@@ -127,6 +130,9 @@ func (e *Env) classify(ctx context.Context, st config.Stream, t config.Target, p
 	switch {
 	case m != nil && m.StreamID == st.ID && m.TargetID == t.ID:
 		// ours
+	case m != nil && e.reclaimable(*m, st, t):
+		p.writeMarker = true
+		p.Needs = append(p.Needs, Need{NeedReclaim, fmt.Sprintf("Target is claimed by stream %q (target id %s), which looks like an earlier setup of this one. Reclaiming hands it to this stream; files the run does not keep there are moved to trash.", m.StreamName, m.TargetID), "reclaim"})
 	case m != nil:
 		p.Blocks = append(p.Blocks, fmt.Sprintf("target belongs to another backup (stream %q, target id %s). Refusing to write.", m.StreamName, m.TargetID))
 	case ds == engine.DirMissing:
@@ -139,6 +145,26 @@ func (e *Env) classify(ctx context.Context, st config.Stream, t config.Target, p
 		p.writeMarker = true
 		p.Warnings = append(p.Warnings, fmt.Sprintf("target already contains %d item(s) not created by tines", n))
 		p.Needs = append(p.Needs, Need{NeedAdopt, fmt.Sprintf("Target holds %d foreign item(s). Adopting makes it mirror the source; extra files are moved to trash, never deleted.", n), "adopt"})
+	}
+	return true
+}
+
+// reclaimable reports whether a marker that is not ours may be taken over: it
+// names this stream by ID or name, and neither its stream nor its target is
+// one that another part of the config still uses.
+func (e *Env) reclaimable(m Marker, st config.Stream, t config.Target) bool {
+	if m.StreamID != st.ID && !strings.EqualFold(m.StreamName, st.Name) {
+		return false
+	}
+	for _, s := range e.Cfg.Streams {
+		if s.ID != st.ID && s.ID == m.StreamID {
+			return false
+		}
+		for _, o := range s.Targets {
+			if o.ID != t.ID && o.ID == m.TargetID {
+				return false
+			}
+		}
 	}
 	return true
 }

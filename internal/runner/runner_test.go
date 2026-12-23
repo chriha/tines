@@ -73,6 +73,70 @@ func TestMarkerBelongingToOtherStreamBlocks(t *testing.T) {
 	}
 }
 
+func TestMarkerOfReAddedStreamOrTargetOffersReclaim(t *testing.T) {
+	tests := []struct {
+		name                       string
+		streamID, streamName, tgID string // what the marker on target "one" says
+		reclaim                    bool
+	}{
+		{"target re-added", "s1", "t", "old", true},
+		{"target re-added after the stream was renamed", "s1", "before", "old", true},
+		{"stream recreated under the same name", "old", "T", "t1", true},
+		{"stream and target recreated", "old", "t", "old", true},
+		{"other stream", "old", "other", "t1", false},
+		{"another target of this stream", "s1", "t", "t2", false},
+		{"another configured stream of the same name", "s2", "t", "old", false},
+		{"target of another configured stream", "old", "t", "t3", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env, st, src, dst := setup(t)
+			ctx := context.Background()
+			write(t, filepath.Join(src, "a.txt"), "A")
+			local := func(id string) config.Target {
+				return config.Target{ID: id, Name: id, Endpoint: config.Endpoint{Kind: "local", Spec: t.TempDir()}}
+			}
+			st.Targets = append(st.Targets, local("t2"))
+			env.Cfg.Streams = []config.Stream{st, {ID: "s2", Name: "t", Targets: []config.Target{local("t3")}}}
+			write(t, filepath.Join(dst, engine.MarkerName), fmt.Sprintf(`{"tool":"tines","version":1,"stream_id":%q,"stream_name":%q,"target_id":%q}`,
+				tc.streamID, tc.streamName, tc.tgID))
+
+			p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+
+			if !tc.reclaim {
+				if p.Runnable() || len(p.Needs) != 0 {
+					t.Fatalf("want a block without confirmations, got blocks %v, needs %+v", p.Blocks, p.Needs)
+				}
+				return
+			}
+			if !p.Runnable() || len(p.Needs) != 1 || p.Needs[0].Expect != "reclaim" {
+				t.Fatalf("want one reclaim confirmation, got blocks %v, needs %+v", p.Blocks, p.Needs)
+			}
+			for _, part := range []string{fmt.Sprintf("%q", tc.streamName), tc.tgID} {
+				if !strings.Contains(p.Needs[0].Prompt, part) {
+					t.Errorf("prompt does not name %s: %q", part, p.Needs[0].Prompt)
+				}
+			}
+		})
+	}
+}
+
+func TestReclaimedTargetBelongsToTheStreamAfterTheRun(t *testing.T) {
+	env, st, src, dst := setup(t)
+	ctx := context.Background()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	write(t, filepath.Join(dst, engine.MarkerName), `{"tool":"tines","version":1,"stream_id":"s1","stream_name":"t","target_id":"old"}`)
+
+	if res := env.Execute(ctx, env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st)), nil); !res.OK {
+		t.Fatal(res.Message)
+	}
+
+	p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+	if !p.Runnable() || len(p.Needs) != 0 {
+		t.Fatalf("want no confirmation left, got blocks %v, needs %+v", p.Blocks, p.Needs)
+	}
+}
+
 func TestEmptySourceAndMassDeleteNeedConfirmation(t *testing.T) {
 	env, st, src, dst := setup(t)
 	ctx := context.Background()

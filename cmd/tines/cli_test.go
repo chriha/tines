@@ -163,3 +163,41 @@ func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
 		})
 	}
 }
+
+func TestUnattendedRunNeverReclaimsATarget(t *testing.T) {
+	if _, err := engine.Available(); err != nil {
+		t.Skip("rclone not installed")
+	}
+	t.Setenv("TINES_STATE_DIR", t.TempDir())
+	noInput(t)
+	src, dst := t.TempDir(), t.TempDir()
+	marker := `{"tool":"tines","version":1,"stream_id":"s1","stream_name":"s","target_id":"old"}`
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, engine.MarkerName), []byte(marker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.New()
+	cfg.Streams = []config.Stream{{ID: "s1", Name: "s", Source: config.Endpoint{Kind: "local", Spec: src}, Settings: config.DefaultSettings(),
+		Targets: []config.Target{{ID: "t1", Name: "one", Endpoint: config.Endpoint{Kind: "local", Spec: dst}}}}}
+	store, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = cmdRun(&runner.Env{Cfg: cfg, State: store}, []string{"s", "--yes", "--init-targets", "--allow-mass-delete"})
+
+	if err == nil || !strings.Contains(err.Error(), "1 skipped") {
+		t.Fatalf("error %v, want the target to be skipped", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, engine.MarkerName)); err != nil || string(b) != marker {
+		t.Errorf("marker changed: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "a.txt")); !os.IsNotExist(err) {
+		t.Errorf("file was written to the target: %v", err)
+	}
+	if ts, _ := store.Get("s1", "t1"); !strings.HasPrefix(ts.LastMessage, "blocked: not confirmed: ") {
+		t.Errorf("recorded %q %q", ts.LastStatus, ts.LastMessage)
+	}
+}
