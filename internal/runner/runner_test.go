@@ -3,7 +3,10 @@ package runner
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +97,62 @@ func TestEmptySourceAndMassDeleteNeedConfirmation(t *testing.T) {
 		t.Fatalf("expected empty-source and mass-delete confirmations, got %+v", p.Needs)
 	}
 	_ = dst
+}
+
+func TestMassDeleteTripwire(t *testing.T) {
+	cases := []struct {
+		name          string
+		limit         int
+		trashed, size int
+		want          bool
+	}{
+		{name: "above the limit", limit: 20, trashed: 30, size: 100, want: true},
+		{name: "at the limit", limit: 20, trashed: 20, size: 100},
+		{name: "10 files never ask, even if they are the whole target", limit: 20, trashed: 10, size: 10},
+		{name: "11 files ask", limit: 20, trashed: 11, size: 11, want: true},
+		{name: "unknown size asks", limit: 20, trashed: 30, want: true},
+		{name: "unknown size asks below the floor", limit: 20, trashed: 1, want: true},
+		{name: "unknown size with nothing to trash", limit: 20},
+		{name: "tripwire off", trashed: 30},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := &Prepared{DestSize: engine.SizeInfo{Count: int64(c.size)}}
+			p.Stream.Settings.MaxDeletePercent = c.limit
+			p.checkMassDelete(c.trashed)
+			if got := len(p.Needs) == 1 && p.Needs[0].Kind == NeedMassDelete; got != c.want {
+				t.Errorf("confirmation required = %v, want %v (needs %+v)", got, c.want, p.Needs)
+			}
+		})
+	}
+}
+
+func TestUnreadableTargetSizeNeedsMassDeleteConfirmation(t *testing.T) {
+	env, st, src, dst := setup(t)
+	ctx := context.Background()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	write(t, filepath.Join(dst, "old.txt"), "O")
+	info := env.CheckSource(ctx, st)
+
+	// an rclone that fails only for "size", as a slow share timing out would
+	real, err := exec.LookPath(engine.Bin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "rclone")
+	script := "#!/bin/sh\nif [ \"$1\" = size ]; then echo 'i/o timeout' >&2; exit 1; fi\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TINES_RCLONE", fake)
+
+	p := env.Prepare(ctx, st, st.Targets[0], info)
+	if !slices.ContainsFunc(p.Needs, func(n Need) bool { return n.Kind == NeedMassDelete }) {
+		t.Fatalf("expected a mass-delete confirmation, got needs %+v, blocks %v", p.Needs, p.Blocks)
+	}
+	if !slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, "i/o timeout") }) {
+		t.Errorf("warnings must say why the size is unknown: %v", p.Warnings)
+	}
 }
 
 func TestOverlapBlocked(t *testing.T) {

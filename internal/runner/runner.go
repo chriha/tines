@@ -196,9 +196,11 @@ func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, sr
 		return p
 	}
 	p.Plan = plan
-	if sz, err := engine.Size(ctx, t.Spec, st.Settings.Excludes); err == nil {
-		p.DestSize = sz
+	sz, err := engine.Size(ctx, t.Spec, st.Settings.Excludes)
+	if err != nil && plan.Trashed > 0 { // a target that does not exist yet fails too, but has nothing to lose
+		p.Warnings = append(p.Warnings, "could not determine the size of the target: "+err.Error())
 	}
+	p.DestSize = sz // zero on error: unknown
 	e.checkSpace(ctx, t, p)
 	p.checkMassDelete(p.Plan.Trashed)
 	e.recordCheck(st, t, p.Plan)
@@ -206,13 +208,23 @@ func (e *Env) Prepare(ctx context.Context, st config.Stream, t config.Target, sr
 }
 
 // checkMassDelete asks for confirmation when the source lost many files.
+// Up to 10 files never ask, whatever share of the target they are. Without a
+// target size (a count of 0) the share is unknown, so any removal asks.
 func (p *Prepared) checkMassDelete(trashed int) {
-	if mp := p.Stream.Settings.MaxDeletePercent; mp > 0 && trashed > 10 && p.DestSize.Count > 0 &&
-		trashed*100 > mp*int(p.DestSize.Count) {
-		p.Needs = append(p.Needs, Need{NeedMassDelete,
-			fmt.Sprintf("%d of %d files on the target (%d%% > limit %d%%) would be moved to trash.",
-				trashed, p.DestSize.Count, trashed*100/int(p.DestSize.Count), mp), "delete"})
+	mp, total := p.Stream.Settings.MaxDeletePercent, int(p.DestSize.Count)
+	if mp <= 0 || trashed <= 0 {
+		return
 	}
+	var prompt string
+	switch {
+	case total == 0:
+		prompt = fmt.Sprintf("%d file(s) on the target would be moved to trash. The target size is unknown, so the %d%% limit cannot be checked.", trashed, mp)
+	case trashed > 10 && trashed*100 > mp*total:
+		prompt = fmt.Sprintf("%d of %d files on the target (%d%% > limit %d%%) would be moved to trash.", trashed, total, trashed*100/total, mp)
+	default:
+		return
+	}
+	p.Needs = append(p.Needs, Need{NeedMassDelete, prompt, "delete"})
 }
 
 func (e *Env) recordCheck(st config.Stream, t config.Target, plan engine.Plan) {
