@@ -4,6 +4,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/chriha/tines/internal/state"
 )
 
 const Version = 1
@@ -96,7 +99,22 @@ type Config struct {
 	Defaults Settings `yaml:"defaults"`
 	Targets  []Target `yaml:"targets"`
 	Streams  []Stream `yaml:"streams"`
+
+	// origin is nil for a config that was not loaded from a file. It is a
+	// pointer because Save updates it while runs copy the Config.
+	origin *origin
 }
+
+// origin is the file a config was loaded from and what that file held when it
+// was last read or written (nil: no file).
+type origin struct {
+	path string
+	data []byte
+}
+
+// Replaces makes c stand in for old: saving c is refused if old's file has
+// changed since old was loaded.
+func (c *Config) Replaces(old *Config) { c.origin = old.origin }
 
 // ---- on-disk form -----------------------------------------------------
 
@@ -183,14 +201,27 @@ func Path() string {
 
 // Load reads the config; a missing file yields an empty config.
 func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return New(), nil
-	}
+	b, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(b)
+	c := New()
+	if b != nil {
+		if c, err = Parse(b); err != nil {
+			return nil, err
+		}
+	}
+	c.origin = &origin{path: path, data: b}
+	return c, nil
+}
+
+// readFile returns nil, without an error, for a missing file.
+func readFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
 }
 
 func Parse(b []byte) (*Config, error) {
@@ -269,6 +300,7 @@ func GuessTypeForKind(kind string) string {
 
 // Save writes atomically (temp file + rename), keeps the previous file as
 // <path>.bak, and uses 0600 because specs can contain obscured passwords.
+// It refuses to write if another process changed the file since it was loaded.
 func (c *Config) Save(path string) error {
 	c.Normalize()
 	if err := c.Validate(); err != nil {
@@ -281,14 +313,33 @@ func (c *Config) Save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if old, err := os.ReadFile(path); err == nil {
+	unlock, err := state.LockFile(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	old, err := readFile(path)
+	if err != nil {
+		return err
+	}
+	loaded := c.origin != nil && c.origin.path == path
+	if loaded && !bytes.Equal(old, c.origin.data) {
+		return errors.New("config changed on disk; nothing saved, restart tines and redo the change")
+	}
+	if old != nil {
 		_ = os.WriteFile(path+".bak", old, 0o600)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	if loaded {
+		c.origin.data = b
+	}
+	return nil
 }
 
 // Normalize registers every target used by a stream (the in-memory copies in

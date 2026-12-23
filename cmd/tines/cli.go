@@ -519,9 +519,10 @@ func cmdImport(env *runner.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(env.Cfg.Streams) > 0 && !*force {
-		return fmt.Errorf("a config with %d stream(s) already exists; use --force to replace it (the old one is kept as %s.bak)", len(env.Cfg.Streams), env.CfgPath)
+	if (len(env.Cfg.Streams) > 0 || len(env.Cfg.Targets) > 0) && !*force {
+		return fmt.Errorf("a config with %d stream(s) and %d target(s) already exists; use --force to replace it (the old one is kept as %s.bak)", len(env.Cfg.Streams), len(env.Cfg.Targets), env.CfgPath)
 	}
+	c.Replaces(env.Cfg)
 	if err := c.Save(env.CfgPath); err != nil {
 		return err
 	}

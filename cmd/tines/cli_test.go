@@ -201,3 +201,57 @@ func TestUnattendedRunNeverReclaimsATarget(t *testing.T) {
 		t.Errorf("recorded %q %q", ts.LastStatus, ts.LastMessage)
 	}
 }
+
+func TestImportDoesNotReplaceConfigData(t *testing.T) {
+	registered := func(name string) *config.Config {
+		c := config.New()
+		c.Targets = []config.Target{{ID: name, Name: name, Endpoint: config.Endpoint{Kind: "local", Spec: "/" + name}}}
+		return c
+	}
+	tests := []struct {
+		name      string
+		args      []string
+		meanwhile bool // another process saves after tines has loaded the config
+		wantErr   string
+		want      string // target registered afterwards
+	}{
+		{name: "targets but no streams", wantErr: "use --force", want: "old"},
+		{name: "targets but no streams, forced", args: []string{"--force"}, want: "new"},
+		{name: "changed while importing", args: []string{"--force"}, meanwhile: true, wantErr: "changed on disk", want: "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := t.TempDir()
+			path, src := filepath.Join(d, "config.yaml"), filepath.Join(d, "import.yaml")
+			if err := registered("old").Save(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := registered("new").Save(src); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.meanwhile {
+				if err := registered("other").Save(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = cmdImport(&runner.Env{Cfg: cfg, CfgPath: path}, append([]string{src}, tt.args...))
+			if tt.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("import = %v, want an error containing %q", err, tt.wantErr)
+			}
+			got, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Targets) != 1 || got.Targets[0].Name != tt.want {
+				t.Fatalf("targets = %+v, want %q", got.Targets, tt.want)
+			}
+		})
+	}
+}
