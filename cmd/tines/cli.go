@@ -485,9 +485,11 @@ func connStr(d time.Duration, err error) string {
 }
 
 // cronLine builds the crontab line for one stream. It names rclone because
-// cron's PATH usually lacks the directory rclone is installed in.
-func cronLine(sched, rclone, exe, stream string) string {
-	cmd := fmt.Sprintf("TINES_RCLONE=%s %s run %s --yes", shellQuote(rclone), shellQuote(exe), shellQuote(stream))
+// cron's PATH usually lacks the directory rclone is installed in. vars are
+// further assignments for the command, their values already shell-quoted.
+func cronLine(sched, rclone, exe, stream string, vars ...string) string {
+	assigns := strings.Join(append([]string{"TINES_RCLONE=" + shellQuote(rclone)}, vars...), " ")
+	cmd := fmt.Sprintf("%s %s run %s --yes", assigns, shellQuote(exe), shellQuote(stream))
 	// cron reads "%" as a newline, even inside quotes, unless it is escaped
 	return sched + " " + strings.ReplaceAll(cmd, "%", `\%`)
 }
@@ -515,6 +517,18 @@ func cmdSchedule(env *runner.Env, args []string) error {
 	if rclone, err = filepath.Abs(rclone); err != nil {
 		return err
 	}
+	// cron does not see the shell's environment, so the line has to name these
+	var vars []string
+	for _, name := range []string{"TINES_CONFIG", "TINES_STATE_DIR"} {
+		p := os.Getenv(name)
+		if p == "" {
+			continue
+		}
+		if p, err = filepath.Abs(p); err != nil {
+			return err
+		}
+		vars = append(vars, name+"="+shellQuote(p))
+	}
 	sched := st.Settings.Schedule
 	if sched == "" {
 		sched = "0 3 * * *"
@@ -522,7 +536,7 @@ func cmdSchedule(env *runner.Env, args []string) error {
 	}
 	fmt.Println("# Scheduled runs are unattended: safety confirmations cannot be given, so first-time target")
 	fmt.Println("# initialisation or mass-delete plans will be skipped. Run once interactively first.")
-	fmt.Println(cronLine(sched, rclone, exe, st.Name))
+	fmt.Println(cronLine(sched, rclone, exe, st.Name, vars...))
 	return nil
 }
 
