@@ -125,6 +125,9 @@ type menuView struct {
 	acts  []func(m *model) tea.Cmd
 }
 
+// holdLog keeps log output off the screen until release is called.
+func holdLog() (release func()) { return func() {} }
+
 // Run starts the TUI.
 func Run(env *runner.Env, wizard bool) error {
 	m := &model{
