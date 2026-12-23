@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -269,6 +270,34 @@ func TestUnmountRefusesNonRemovableAndUnplugged(t *testing.T) {
 	m.tv.sel = 1
 	if cmd := press(); cmd != nil || !strings.Contains(m.msg, "already unmounted") {
 		t.Fatalf("unplugged: msg=%q", m.msg)
+	}
+}
+
+func TestDuplicatesScanError(t *testing.T) {
+	group := engine.DupeGroup{Size: 1, Files: []engine.DupeFile{{Path: "kept-a", Size: 1}, {Path: "kept-b", Size: 1}}}
+	tests := []struct {
+		name   string
+		groups []engine.DupeGroup
+		want   []string
+	}{
+		{"nothing found shows the error", nil, []string{"permission denied"}},
+		{"found groups stay next to the error", []engine.DupeGroup{group}, []string{"permission denied", "kept-a", "kept-b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := testModel(t)
+			m.w, m.h = 100, 30
+			m.dup, m.screen = &dupView{id: 1, loading: true, marked: map[string]bool{}}, scDupes
+
+			m.onDupScan(dupScanMsg{1, tt.groups, 0, errors.New("permission denied")})
+
+			view := ansi.Strip(m.View())
+			for _, w := range tt.want {
+				if !strings.Contains(view, w) {
+					t.Errorf("view lacks %q:\n%s", w, view)
+				}
+			}
+		})
 	}
 }
 
