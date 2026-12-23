@@ -27,13 +27,23 @@ func notifications(t *testing.T) (string, func(n int) []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := make(chan string, 16)
+	const stop = "stop"
+	lines, done := make(chan string, 16), make(chan struct{})
 	go func() {
-		for s := bufio.NewScanner(f); s.Scan(); {
+		defer close(done)
+		for s := bufio.NewScanner(f); s.Scan() && s.Text() != stop; {
 			lines <- s.Text()
 		}
 	}()
-	t.Cleanup(func() { f.Close() })
+	// Close does not interrupt a FIFO read on macOS, so end the reader by a line.
+	t.Cleanup(func() {
+		if _, err := f.WriteString(stop + "\n"); err != nil {
+			t.Error(err)
+		} else {
+			<-done
+		}
+		f.Close()
+	})
 	next := func(n int) []string {
 		t.Helper()
 		var got []string
@@ -75,11 +85,14 @@ func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
 		args          []string
 		fill          bool
 		missingSource bool
+		claimed       bool // target one is already this stream's and is backed up
 		wantErr       string
 		recorded      map[string]string // target id to message prefix
 	}{
 		{name: "skipped targets", args: []string{"--yes"}, wantErr: "2 skipped",
 			recorded: map[string]string{"t1": unconfirmed, "t2": unconfirmed}},
+		{name: "one target skipped, one backed up", args: []string{"--yes"}, claimed: true, wantErr: "1 skipped",
+			recorded: map[string]string{"t2": unconfirmed}},
 		{name: "skipped target in fill mode", args: []string{"--yes"}, fill: true, wantErr: "was not confirmed",
 			recorded: map[string]string{"t1": unconfirmed}},
 		{name: "source unavailable", args: []string{"--yes"}, missingSource: true, wantErr: "source: ",
@@ -109,6 +122,12 @@ func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
 			} else if err := os.WriteFile(filepath.Join(st.Source.Spec, "a.txt"), []byte("A"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if tt.claimed {
+				marker := `{"tool":"tines","version":1,"stream_id":"s1","target_id":"t1"}`
+				if err := os.WriteFile(filepath.Join(st.Targets[0].Spec, engine.MarkerName), []byte(marker), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cfg := config.New()
 			cfg.Streams = []config.Stream{st}
 			store, err := state.Open()
@@ -125,6 +144,10 @@ func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
 				ts, _ := store.Get(st.ID, tg.ID)
 				want, ok := tt.recorded[tg.ID]
 				switch {
+				case tt.claimed && tg.ID == "t1":
+					if ts.LastStatus != "ok" {
+						t.Errorf("%s: recorded %q %q, want ok", tg.Name, ts.LastStatus, ts.LastMessage)
+					}
 				case !ok && ts.LastStatus != "":
 					t.Errorf("%s: recorded %q %q, want nothing", tg.Name, ts.LastStatus, ts.LastMessage)
 				case ok && (ts.LastStatus != "failed" || !strings.HasPrefix(ts.LastMessage, want)):
