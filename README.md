@@ -265,7 +265,7 @@ and a reserved `.tines-*` namespace on each target is excluded from every sync s
 ## Development
 
 ```sh
-make test      # unit tests; integration tests use real rclone and skip if it is missing
+make test      # unit tests; integration tests use real rclone and skip if it is missing (fail when CI is set)
 make build
 make release   # tag and push the next release
 ```

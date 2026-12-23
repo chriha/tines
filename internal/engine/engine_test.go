@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chriha/tines/internal/rclonetest"
 	"github.com/chriha/tines/internal/secret"
 )
 
 func TestResolveArgsDecryptsPassword(t *testing.T) {
-	if _, err := Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
 	t.Setenv("TINES_CONFIG", t.TempDir()+"/config.yaml")
 	t.Setenv("TINES_NO_KEYCHAIN", "1")
 	enc, err := secret.Encrypt("s3cret")
@@ -45,9 +45,8 @@ func TestExcludeFlagsIncludeSystemAndUser(t *testing.T) {
 }
 
 func TestFreeLocal(t *testing.T) {
-	if _, err := Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
 	d := t.TempDir()
 	if f, ok := Free(context.Background(), d+"/not/created/yet"); !ok || f <= 0 {
 		t.Fatalf("free = %d, %v", f, ok)
@@ -78,9 +77,8 @@ func TestClassifyChangesUpdateVsNew(t *testing.T) {
 }
 
 func TestPreviewSourceAndDryRunAgainstRealRclone(t *testing.T) {
-	if _, err := Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
 	d := t.TempDir()
 	src, dst := d+"/src", d+"/dst"
 	for _, f := range []string{"src/a.txt", "src/sub/b.txt", "src/sub/skip.tmp", "src/.DS_Store", "dst/a.txt", "dst/gone.txt"} {
@@ -124,9 +122,8 @@ func TestPreviewSourceAndDryRunAgainstRealRclone(t *testing.T) {
 }
 
 func TestVerifyAgainstRealRclone(t *testing.T) {
-	if _, err := Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
 	d := t.TempDir()
 	t.Setenv("HOME", d)
 	t.Setenv("RCLONE_CONFIG", filepath.Join(d, "rclone.conf"))

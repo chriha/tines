@@ -14,6 +14,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: install rclone
+        shell: bash # pipefail: a failed download fails the step
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
       - run: go vet ./...
       - run: go test ./...
       - run: go build -o bin/tines ./cmd/tines
