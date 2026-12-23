@@ -136,10 +136,15 @@ func Run(env *runner.Env, wizard bool) error {
 		m.startWizard(nil)
 	}
 	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	m.stopRuns()
+	return err
+}
+
+// stopRuns cancels the running backups.
+func (m *model) stopRuns() {
 	for _, c := range m.running {
 		c()
 	}
-	return err
 }
 
 func (m *model) Init() tea.Cmd {
