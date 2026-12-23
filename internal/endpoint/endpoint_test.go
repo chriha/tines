@@ -36,7 +36,7 @@ func TestUnmountedVolume(t *testing.T) {
 }
 
 func TestBuildAndDisplay(t *testing.T) {
-	ep, err := Build(context.Background(), "sftp", map[string]string{"host": "h.example", "user": "me", "port": "2222", "path": "srv/x"})
+	ep, err := Build(context.Background(), "sftp", map[string]string{"host": "h.example", "user": "me", "port": "2222", "path": "/srv/x"})
 	if err != nil {
 		t.Fatal(err)
 	}

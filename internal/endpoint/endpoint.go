@@ -89,14 +89,16 @@ func Build(ctx context.Context, kind string, v map[string]string) (config.Endpoi
 		}
 		return config.Endpoint{Kind: kind, Spec: filepath.Clean(p)}, nil
 	case "sftp":
+		// A relative path means the login folder to the server, which Overlap
+		// cannot compare with absolute paths, and "~" is not expanded at all.
+		if !strings.HasPrefix(p, "/") {
+			return config.Endpoint{}, fmt.Errorf("remote path must start with / (got %q)", p)
+		}
 		s := ":sftp,host=" + quote(v["host"]) + ",user=" + quote(v["user"]) + ",port=" + quote(orDefault(v["port"], "22"))
 		if k := strings.TrimSpace(v["key"]); k != "" {
 			s += ",key_file=" + quote(ExpandHome(k))
 		} else {
 			s += ",key_use_agent=true"
-		}
-		if !strings.HasPrefix(p, "/") {
-			p = "/" + p
 		}
 		return config.Endpoint{Kind: kind, Spec: s + ":" + p}, nil
 	case "smb":
@@ -315,40 +317,6 @@ func resolve(p string) string {
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent
 	}
-}
-
-var volRe = regexp.MustCompile(`^(/Volumes/[^/]+|/media/[^/]+/[^/]+|/run/media/[^/]+/[^/]+)(/|$)`)
-
-// UnmountedVolume returns the mount root when spec points inside a removable
-// volume path whose mount point does not exist (drive unplugged).
-func UnmountedVolume(spec string) (string, bool) {
-	if !IsLocal(spec) {
-		return "", false
-	}
-	m := volRe.FindStringSubmatch(resolve(spec))
-	if m == nil {
-		return "", false
-	}
-	if _, err := os.Stat(m[1]); err != nil {
-		return m[1], true
-	}
-	return "", false
-}
-
-// VolumeRoot returns the mount point of the removable volume spec lives on
-// (/Volumes/X, /media/user/X, ...) when it is currently mounted.
-func VolumeRoot(spec string) (string, bool) {
-	if !IsLocal(spec) {
-		return "", false
-	}
-	m := volRe.FindStringSubmatch(resolve(spec))
-	if m == nil {
-		return "", false
-	}
-	if _, err := os.Stat(m[1]); err != nil {
-		return "", false
-	}
-	return m[1], true
 }
 
 // Unmount asks the OS to unmount a volume. It fails (and changes nothing)
