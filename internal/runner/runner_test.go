@@ -361,6 +361,12 @@ func TestExecuteRefusesWhatChangedSinceThePlan(t *testing.T) {
 		{"a planned file grew", func(t *testing.T, src, _ string) {
 			write(t, filepath.Join(src, "new.txt"), "longer than planned")
 		}, true},
+		{"a file appeared in the source", func(t *testing.T, src, _ string) {
+			write(t, filepath.Join(src, "later.txt"), "L")
+		}, true},
+		{"a file on the target would now be overwritten", func(t *testing.T, src, _ string) {
+			write(t, filepath.Join(src, "a.txt"), "changed")
+		}, false},
 		{"drive swapped for an unclaimed one", func(t *testing.T, _, dst string) {
 			if err := os.Remove(filepath.Join(dst, engine.MarkerName)); err != nil {
 				t.Fatal(err)
@@ -409,5 +415,39 @@ func TestExecuteRefusesWhatChangedSinceThePlan(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestExecuteOfACancelledRunSaysSo(t *testing.T) {
+	env, st, src, _ := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	write(t, filepath.Join(src, "a.txt"), "A")
+	p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+	cancel()
+
+	if res := env.Execute(ctx, p, nil); res.OK || res.Message != "cancelled" {
+		t.Fatalf("ok = %v, message = %q", res.OK, res.Message)
+	}
+}
+
+func TestExecuteLeavesTheStateOfOtherTargetsAlone(t *testing.T) {
+	env, st, src, _ := setup(t)
+	rclonetest.Require(t, engine.CheckFileLists())
+	st.Settings.Fill = true
+	st.Targets = append(st.Targets, config.Target{ID: "t2", Name: "two", Endpoint: config.Endpoint{Kind: "local", Spec: t.TempDir()}})
+	ctx := context.Background()
+	write(t, filepath.Join(src, "a.txt"), "A")
+	ps := env.PrepareAll(ctx, st, env.CheckSource(ctx, st))
+	if res := env.Execute(ctx, ps[0], nil); !res.OK {
+		t.Fatal(res.Message)
+	}
+	before, _ := env.State.Get(st.ID, "t1")
+
+	if res := env.Execute(ctx, ps[1], nil); !res.OK {
+		t.Fatal(res.Message)
+	}
+
+	if after, _ := env.State.Get(st.ID, "t1"); !after.CheckedAt.Equal(before.CheckedAt) {
+		t.Fatalf("state of the first target changed: %v -> %v", before.CheckedAt, after.CheckedAt)
 	}
 }

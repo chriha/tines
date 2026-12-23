@@ -78,6 +78,8 @@ type Env struct {
 	Cfg     *config.Config
 	CfgPath string
 	State   *state.Store
+
+	noRecord bool // planning must not overwrite the stored drift
 }
 
 func NewRunID() string { return time.Now().UTC().Format("20060102-150405") }
@@ -260,6 +262,9 @@ func (p *Prepared) checkMassDelete(trashed int) {
 }
 
 func (e *Env) recordCheck(st config.Stream, t config.Target, plan engine.Plan) {
+	if e.noRecord {
+		return
+	}
 	e.State.Update(st.ID, t.ID, func(_ *state.StreamState, ts *state.TargetState) {
 		ts.CheckedAt, ts.Behind, ts.BehindBytes = time.Now(), plan.Changes(), plan.Bytes
 	})
@@ -326,16 +331,19 @@ type Result struct {
 // the user confirmed may no longer be executed: a drive can be swapped or files
 // can change while the plan is on screen. Empty means nothing changed.
 func (e *Env) recheck(ctx context.Context, p *Prepared) string {
-	st, src := p.Stream, e.CheckSource(ctx, p.Stream)
+	// In fill mode this prepares every target, also those already synced.
+	quiet := *e
+	quiet.noRecord = true
+	st, src := p.Stream, quiet.CheckSource(ctx, p.Stream)
 	var now *Prepared
 	if st.Settings.Fill { // the targets depend on each other
-		for _, o := range e.PrepareAll(ctx, st, src) {
+		for _, o := range quiet.PrepareAll(ctx, st, src) {
 			if o.Target.ID == p.Target.ID {
 				now = o
 			}
 		}
 	} else {
-		now = e.Prepare(ctx, st, p.Target, src)
+		now = quiet.Prepare(ctx, st, p.Target, src)
 	}
 	switch {
 	case now == nil:
@@ -348,13 +356,24 @@ func (e *Env) recheck(ctx context.Context, p *Prepared) string {
 	return ""
 }
 
-// sameRun reports whether q does what p does and needs the same confirmations.
-// Sizes are left out: a file that keeps growing must not stop every backup, and
-// preparing q has already checked that it still fits.
+// sameRun reports whether q needs the same confirmations as p and does the same
+// to the files already on the target. New files may differ, as they touch
+// nothing and an active source gains them while earlier targets are synced.
 func (p *Prepared) sameRun(q *Prepared) bool {
 	return p.writeMarker == q.writeMarker &&
 		slices.EqualFunc(p.Needs, q.Needs, func(a, b Need) bool { return a.Kind == b.Kind }) &&
-		slices.EqualFunc(p.Plan.Files, q.Plan.Files, func(a, b engine.Change) bool { return a.Op == b.Op && a.Path == b.Path })
+		slices.Equal(p.touched(), q.touched())
+}
+
+// touched lists the files the plan overwrites or moves to trash. Sizes are left
+// out: a file that keeps growing must not stop every backup.
+func (p *Prepared) touched() (out []engine.Change) {
+	for _, c := range p.Plan.Files {
+		if c.Op != "new" {
+			out = append(out, engine.Change{Op: c.Op, Path: c.Path})
+		}
+	}
+	return out
 }
 
 // Execute performs the sync for a prepared (and confirmed) target. It first
@@ -387,7 +406,11 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 	if !p.Runnable() {
 		return Result{Message: "blocked: " + strings.Join(p.Blocks, "; ")}
 	}
-	if why := e.recheck(ctx, p); why != "" {
+	why := e.recheck(ctx, p)
+	if ctx.Err() != nil {
+		return Result{Message: "cancelled"}
+	}
+	if why != "" {
 		return Result{Message: why}
 	}
 	if p.writeMarker {
