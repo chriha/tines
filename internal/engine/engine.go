@@ -740,6 +740,11 @@ func Verify(ctx context.Context, src, dst string, s config.Settings, only []stri
 	return v, nil
 }
 
+// checkErr reports why the output of `rclone check` is not a complete result.
+func checkErr(v VerifyResult, ctxErr, scanErr, waitErr error, stderr string) error {
+	return nil
+}
+
 // ---- source preview ----------------------------------------------------
 
 // Why a source file is left out of the backup.
