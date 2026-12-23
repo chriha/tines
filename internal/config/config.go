@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -25,19 +26,21 @@ type Endpoint struct {
 	Spec string `yaml:"spec"`
 }
 
-// Settings are per-stream. New streams copy Config.Defaults.
+// Settings are per-stream. New streams copy Config.Defaults, which also fill
+// in whatever a stream in the file leaves out. No field is omitempty: a saved
+// zero value must not turn back into the default on the next load.
 type Settings struct {
-	Excludes           []string `yaml:"excludes,omitempty"`
-	BandwidthLimit     string   `yaml:"bandwidth_limit,omitempty"` // rclone syntax, e.g. "10M"
-	Fill               bool     `yaml:"fill,omitempty"`            // fill targets one after another instead of a full copy on each
-	Checksum           bool     `yaml:"checksum"`                  // compare by hash instead of size+mtime
-	Transfers          int      `yaml:"transfers,omitempty"`
+	Excludes           []string `yaml:"excludes"`
+	BandwidthLimit     string   `yaml:"bandwidth_limit"` // rclone syntax, e.g. "10M"
+	Fill               bool     `yaml:"fill"`            // fill targets one after another instead of a full copy on each
+	Checksum           bool     `yaml:"checksum"`        // compare by hash instead of size+mtime
+	Transfers          int      `yaml:"transfers"`
 	TrashRetentionDays int      `yaml:"trash_retention_days"` // 0 = keep forever
 	MaxDeletePercent   int      `yaml:"max_delete_percent"`   // tripwire
 	VerifyAfter        bool     `yaml:"verify_after"`
-	MirrorConfig       bool     `yaml:"mirror_config"`            // copy this config into each target
-	NotifyCommand      string   `yaml:"notify_command,omitempty"` // run on failure; env TINES_STREAM/TINES_STATUS/TINES_MESSAGE
-	Schedule           string   `yaml:"schedule,omitempty"`       // cron expression, informational (see `tines schedule`)
+	MirrorConfig       bool     `yaml:"mirror_config"`  // copy this config into each target
+	NotifyCommand      string   `yaml:"notify_command"` // run on failure; env TINES_STREAM/TINES_STATUS/TINES_MESSAGE
+	Schedule           string   `yaml:"schedule"`       // cron expression, informational (see `tines schedule`)
 }
 
 // Mode names what the stream does with several targets: "mirror" keeps a full
@@ -122,7 +125,7 @@ type diskStream struct {
 	Name     string        `yaml:"name"`
 	Source   Endpoint      `yaml:"source"`
 	Targets  []targetEntry `yaml:"targets"`
-	Settings Settings      `yaml:"settings"`
+	Settings yaml.Node     `yaml:"settings"` // decoded over the defaults
 }
 
 type diskConfig struct {
@@ -200,7 +203,13 @@ func Parse(b []byte) (*Config, error) {
 	}
 	c := &Config{Version: Version, Defaults: d.Defaults, Targets: d.Targets}
 	for _, ds := range d.Streams {
-		s := Stream{ID: ds.ID, Name: ds.Name, Source: ds.Source, Settings: ds.Settings}
+		s := Stream{ID: ds.ID, Name: ds.Name, Source: ds.Source, Settings: d.Defaults}
+		s.Settings.Excludes = slices.Clone(d.Defaults.Excludes)
+		if !ds.Settings.IsZero() {
+			if err := ds.Settings.Decode(&s.Settings); err != nil {
+				return nil, fmt.Errorf("parse config: stream %q: %w", ds.Name, err)
+			}
+		}
 		for _, e := range ds.Targets {
 			if e.Legacy != nil {
 				s.Targets = append(s.Targets, c.adoptLegacy(*e.Legacy))

@@ -202,7 +202,7 @@ the target's capacity and, under `sizes`, how much the backup held after each of
 
 ```yaml
 version: 1
-defaults:                      # copied into every new stream
+defaults:                      # copied into every new stream, and fills in settings a stream leaves out
   trash_retention_days: 90
   max_delete_percent: 20
   mirror_config: true
