@@ -3,6 +3,7 @@ package config
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -172,5 +173,32 @@ func TestSavedZeroSettingsSurviveReload(t *testing.T) {
 	want := Settings{Excludes: []string{}}
 	if s := got.Streams[0].Settings; !reflect.DeepEqual(s, want) {
 		t.Fatalf("got %+v\nwant %+v", s, want)
+	}
+}
+
+func TestMarshalLeavesConfigUnchanged(t *testing.T) {
+	registered := Target{ID: "t", Name: "new name", Endpoint: Endpoint{Kind: "local", Spec: "/b"}}
+	stale := Target{ID: "t", Name: "old name", Endpoint: registered.Endpoint}
+	unregistered := Target{ID: "u", Name: "extra", Endpoint: Endpoint{Kind: "local", Spec: "/c"}}
+	c := New()
+	c.Targets = []Target{registered}
+	c.Streams = []Stream{{ID: "a", Name: "P", Source: Endpoint{Spec: "/a"}, Targets: []Target{stale, unregistered}}}
+
+	b, err := c.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Target{registered}; !slices.Equal(c.Targets, want) {
+		t.Errorf("registry changed: %+v", c.Targets)
+	}
+	if want := []Target{stale, unregistered}; !slices.Equal(c.Streams[0].Targets, want) {
+		t.Errorf("stream targets changed: %+v", c.Streams[0].Targets)
+	}
+	out, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Targets) != 2 {
+		t.Errorf("output lacks the stream's unregistered target: %+v", out.Targets)
 	}
 }
