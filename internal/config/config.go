@@ -317,10 +317,18 @@ func (c *Config) Resolve() {
 	}
 }
 
+// Marshal returns the on-disk form, normalized. It does not modify c, so
+// concurrent runs may call it.
 func (c *Config) Marshal() ([]byte, error) {
-	c.Normalize()
-	o := outConfig{Version: c.Version, Defaults: c.Defaults, Targets: c.Targets}
-	for _, s := range c.Streams {
+	n := *c // Normalize writes both target lists: work on copies of them
+	n.Targets = slices.Clone(c.Targets)
+	n.Streams = slices.Clone(c.Streams)
+	for i := range n.Streams {
+		n.Streams[i].Targets = slices.Clone(n.Streams[i].Targets)
+	}
+	n.Normalize()
+	o := outConfig{Version: n.Version, Defaults: n.Defaults, Targets: n.Targets}
+	for _, s := range n.Streams {
 		ost := outStream{ID: s.ID, Name: s.Name, Source: s.Source, Settings: s.Settings, Targets: []string{}}
 		for _, t := range s.Targets {
 			ost.Targets = append(ost.Targets, t.ID)
