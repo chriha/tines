@@ -99,6 +99,61 @@ func TestDistributeSharesTheRoomOfOneVolume(t *testing.T) {
 	}
 }
 
+func TestShareRooms(t *testing.T) {
+	dir := t.TempDir()
+	local := func(p string) config.Endpoint { return config.Endpoint{Kind: "local", Spec: p} }
+	cases := []struct {
+		name   string
+		a, b   string
+		shared bool
+	}{
+		{name: "folders on one disk", a: filepath.Join(dir, "a"), b: filepath.Join(dir, "b"), shared: true},
+		{name: "folder that does not exist yet", a: dir, b: filepath.Join(dir, "new", "sub"), shared: true},
+		{name: "local and remote", a: dir, b: ":sftp,host='h':/x"},
+		{name: "remotes are not detected", a: ":sftp,host='h':/a", b: ":sftp,host='h':/b"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ra, rb := int64(1), int64(1)
+			drives := []*drive{{room: &ra}, {room: &rb}}
+			shareRooms([]config.Target{{Endpoint: local(c.a)}, {Endpoint: local(c.b)}}, drives)
+			if got := drives[0].room == drives[1].room; got != c.shared {
+				t.Errorf("shared = %v, want %v", got, c.shared)
+			}
+		})
+	}
+}
+
+func TestPreviewMarksFilesThatFitOnNoTarget(t *testing.T) {
+	env, st, src, a, _ := fillSetup(t)
+	write(t, filepath.Join(src, "small.txt"), "S")
+	write(t, filepath.Join(src, "huge.bin"), "v2")
+	write(t, filepath.Join(a, "huge.bin"), "v1") // an outdated copy that cannot be updated
+	// sparse: larger than any test disk, but takes no space
+	if err := os.Truncate(filepath.Join(src, "huge.bin"), 1<<43); err != nil {
+		t.Fatal(err)
+	}
+
+	pv := env.BuildPreview(context.Background(), st)
+
+	for i, want := range []map[string]RowState{
+		{"huge.bin": RowNoRoom, "small.txt": RowNew},
+		{"huge.bin": RowNoRoom, "small.txt": RowElsewhere},
+	} {
+		rows := pv.Rows(i)
+		got := map[string]RowState{}
+		for _, r := range rows {
+			got[r.Path] = r.State
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("target %d: rows %v, want %v (%s)", i, got, want, pv.Targets[i].Err)
+		}
+		if s := Summarize(rows); s.NoRoom != 1 || s.Bytes >= 1<<43 {
+			t.Errorf("target %d: summary %+v", i, s)
+		}
+	}
+}
+
 // fillSetup is a fill stream with two empty local targets.
 func fillSetup(t *testing.T) (env *Env, st config.Stream, src, a, b string) {
 	t.Helper()

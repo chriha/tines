@@ -372,6 +372,33 @@ func TestFillModeCanBeSwitchedOnAndRuns(t *testing.T) {
 	}
 }
 
+func TestPreviewWarnsAboutFilesThatFitOnNoTarget(t *testing.T) {
+	m, _ := testModel(t)
+	rclonetest.Require(t, engine.CheckFileLists())
+	st := m.env.Cfg.Streams[2]
+	st.Settings.Fill = true
+	// sparse: larger than any test disk, but takes no space
+	huge := filepath.Join(st.Source.Spec, "huge.bin")
+	if err := os.WriteFile(huge, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(huge, 1<<43); err != nil {
+		t.Fatal(err)
+	}
+
+	m.Update(m.openPreview(st)())
+	m.pvw.filter = pfChanges
+	m.pvw.rebuild(false)
+	body, _ := m.viewPreview()
+
+	out := plain(body)
+	for _, want := range []string{"! no room", "huge.bin", "1 file(s) fit on no target"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("preview lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestFailedCheckShowsErrorAndMarksStateUnknown(t *testing.T) {
 	m, _ := testModel(t)
 	m.sel = 0 // "Offline only": its target is unplugged

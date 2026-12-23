@@ -175,15 +175,17 @@ func (e *Env) planFill(ctx context.Context, st config.Stream) ([]*share, []engin
 	return shares, left, nil
 }
 
-// shareRooms makes targets on the same volume share its free space.
+// shareRooms makes local targets on the same filesystem share its free space.
+// ponytail: remotes, and APFS volumes of one container, still count it each;
+// documented in the README.
 func shareRooms(targets []config.Target, drives []*drive) {
-	rooms := map[string]*int64{}
+	rooms := map[uint64]*int64{}
 	for i, t := range targets {
-		if root, ok := endpoint.VolumeRoot(t.Spec); ok && drives[i].room != nil {
-			if r := rooms[root]; r != nil {
+		if disk, ok := endpoint.Disk(t.Spec); ok && drives[i].room != nil {
+			if r := rooms[disk]; r != nil {
 				drives[i].room = r
 			}
-			rooms[root] = drives[i].room
+			rooms[disk] = drives[i].room
 		}
 	}
 }
@@ -340,12 +342,17 @@ func planWithLeft(shares []*share, left []engine.PreviewFile, i int) engine.Plan
 
 func (e *Env) previewFill(ctx context.Context, st config.Stream, pv *Preview) {
 	shares, left, err := e.planFill(ctx, st)
+	noRoom := make(map[string]bool, len(left))
+	for _, f := range left {
+		noRoom[f.Path] = true
+	}
 	for i, t := range st.Targets {
 		tp := TargetPreview{Target: t}
 		if err != nil {
 			tp.Err = err.Error()
 		} else {
-			tp.setPlan(planWithLeft(shares, left, i))
+			tp.setPlan(shares[i].plan)
+			tp.noRoom = noRoom
 			tp.mine = shares[i].held
 			for p := range tp.changes {
 				tp.mine[p] = true

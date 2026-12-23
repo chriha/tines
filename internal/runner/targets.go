@@ -58,6 +58,7 @@ type TargetPreview struct {
 	Compare bool            // false: target could not be compared, see Err
 	Err     string          // why not
 	mine    map[string]bool // fill mode: files this target holds after the run; nil = all
+	noRoom  map[string]bool // fill mode: files that fit on no target
 	changes map[string]engine.Change
 	trash   []engine.Change
 }
@@ -146,6 +147,8 @@ func (p *Preview) Rows(target int) []Row {
 			r.State = RowExclRule
 		case tp == nil || !tp.Compare:
 			r.State = RowUnknown
+		case tp.noRoom[f.Path]:
+			r.State = RowNoRoom
 		case tp.mine != nil && !tp.mine[f.Path]:
 			r.State = RowElsewhere
 		default:
@@ -192,6 +195,8 @@ func Summarize(rows []Row) Summary {
 			s.Same++
 		case RowElsewhere:
 			s.Elsewhere++
+		case RowNoRoom:
+			s.NoRoom++
 		case RowUnknown:
 			s.Unknown++
 		default:
