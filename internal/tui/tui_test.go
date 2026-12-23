@@ -532,3 +532,56 @@ func TestCancelledPrepareIsDiscarded(t *testing.T) {
 		})
 	}
 }
+
+// claimedByOldSetup marks the "Desk SSD" target as claimed by an earlier setup
+// of the stream, so preparing it has to look through the whole config.
+func claimedByOldSetup(t *testing.T, m *model, streamName string) {
+	t.Helper()
+	marker := fmt.Sprintf(`{"tool":"tines","version":1,"stream_id":"old","stream_name":%q,"target_id":"gone"}`, streamName)
+	if err := os.WriteFile(filepath.Join(m.env.Cfg.Targets[0].Spec, engine.MarkerName), []byte(marker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// editConfig changes the config the ways the UI does: a target is edited, a
+// stream is added and a target is removed from a stream.
+func editConfig(cfg *config.Config) {
+	cfg.Targets[0].Name = "Renamed"
+	cfg.Resolve()
+	cfg.Streams = append(cfg.Streams, config.Stream{ID: "old", Name: "Added"})
+	s := cfg.Find("s2")
+	s.Targets = append(s.Targets[:0], s.Targets[1:]...)
+}
+
+func TestPrepareReadsTheConfigAsItWasWhenStarted(t *testing.T) {
+	m, _ := testModel(t)
+	m.sel = 1 // "Both"
+	claimedByOldSetup(t, m, "Both")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+
+	editConfig(m.env.Cfg)
+	ps := cmd().(prepMsg).ps
+
+	if len(ps) != 2 || ps[0].Target.Name != "Desk SSD" || ps[1].Target.Name != "Old stick" {
+		t.Fatalf("want the targets as they were, got %d, first %q", len(ps), ps[0].Target.Name)
+	}
+	if !ps[0].Runnable() || len(ps[0].Needs) != 1 || ps[0].Needs[0].Kind != runner.NeedReclaim {
+		t.Errorf("want a reclaim confirmation, got blocks %v, needs %+v", ps[0].Blocks, ps[0].Needs)
+	}
+}
+
+// Meaningful under -race: the prepare runs while the UI goroutine edits.
+func TestPrepareRunsWhileTheConfigIsEdited(t *testing.T) {
+	m, _ := testModel(t)
+	m.sel = 1 // "Both"
+	claimedByOldSetup(t, m, "Both")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+
+	done := make(chan tea.Msg)
+	go func() { done <- cmd() }()
+	editConfig(m.env.Cfg)
+
+	if ps := (<-done).(prepMsg).ps; len(ps) != 2 {
+		t.Fatalf("want a plan per target, got %d", len(ps))
+	}
+}

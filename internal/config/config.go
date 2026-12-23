@@ -368,15 +368,22 @@ func (c *Config) Resolve() {
 	}
 }
 
-// Marshal returns the on-disk form, normalized. It does not modify c, so
-// concurrent runs may call it.
-func (c *Config) Marshal() ([]byte, error) {
-	n := *c // Normalize writes both target lists: work on copies of them
+// Clone returns a copy of c with its own target and stream lists, safe to read
+// while c is edited. Exclude lists stay shared: edits replace them.
+func (c *Config) Clone() *Config {
+	n := *c
 	n.Targets = slices.Clone(c.Targets)
 	n.Streams = slices.Clone(c.Streams)
 	for i := range n.Streams {
 		n.Streams[i].Targets = slices.Clone(n.Streams[i].Targets)
 	}
+	return &n
+}
+
+// Marshal returns the on-disk form, normalized. It does not modify c, so
+// concurrent runs may call it.
+func (c *Config) Marshal() ([]byte, error) {
+	n := c.Clone() // Normalize writes both target lists: work on copies of them
 	n.Normalize()
 	o := outConfig{Version: n.Version, Defaults: n.Defaults, Targets: n.Targets}
 	for _, s := range n.Streams {
