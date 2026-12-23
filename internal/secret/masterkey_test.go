@@ -25,23 +25,28 @@ const (
 type fakeKeychain struct {
 	item            string
 	findErr, addErr error
-	adds            [][]string
+	adds            []string // commands fed to "security -i"
 }
 
 func (f *fakeKeychain) run(args ...string) ([]byte, error) {
 	if args[0] == "add-generic-password" {
-		f.adds = append(f.adds, args)
-		return nil, f.addErr
+		return nil, errors.New("the key must not be passed as an argument")
 	}
 	return []byte(f.item + "\n"), f.findErr
+}
+
+func (f *fakeKeychain) input(command string) ([]byte, error) {
+	f.adds = append(f.adds, command)
+	return nil, f.addErr
 }
 
 func setup(t *testing.T, f *fakeKeychain) {
 	t.Helper()
 	t.Setenv("TINES_CONFIG", t.TempDir()+"/config.yaml")
-	use, sec := useKeychain, security
+	use, sec, in := useKeychain, security, securityInput
 	useKeychain, security, key = func() bool { return true }, f.run, nil
-	t.Cleanup(func() { useKeychain, security, key = use, sec, nil })
+	securityInput = f.input
+	t.Cleanup(func() { useKeychain, security, securityInput, key = use, sec, in, nil })
 }
 
 func TestKeyCreation(t *testing.T) {
@@ -88,7 +93,7 @@ func TestKeyCreation(t *testing.T) {
 				t.Fatalf("adds = %v, want %d", f.adds, tt.wantAdds)
 			}
 			for _, a := range f.adds {
-				if slices.Contains(a, "-U") {
+				if slices.Contains(strings.Fields(a), "-U") {
 					t.Fatalf("add overwrites an existing item: %v", a)
 				}
 			}
@@ -115,5 +120,26 @@ func TestUnreadableKeyFile(t *testing.T) {
 	}
 	if len(f.adds) != 0 {
 		t.Fatalf("created a key: %v", f.adds)
+	}
+}
+
+// The stored command must carry the very key that sealed the value.
+func TestNewKeyIsStoredThroughStdin(t *testing.T) {
+	f := &fakeKeychain{findErr: notFound}
+	setup(t, f)
+	enc, err := Encrypt("hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.adds) != 1 {
+		t.Fatalf("adds = %q, want 1", f.adds)
+	}
+	stored, ok := strings.CutPrefix(f.adds[0], "add-generic-password -s tines -a master-key -w ")
+	if !ok || !strings.HasSuffix(stored, "\n") {
+		t.Fatalf("command = %q", f.adds[0])
+	}
+	f.item, f.findErr, key = strings.TrimSuffix(stored, "\n"), nil, nil
+	if p, err := Decrypt(enc); err != nil || p != "hunter2" {
+		t.Fatalf("decrypt with the stored key: %q, %v", p, err)
 	}
 }

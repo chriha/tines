@@ -55,6 +55,14 @@ var useKeychain = func() bool {
 // security runs the macOS security tool.
 var security = func(args ...string) ([]byte, error) { return exec.Command("security", args...).Output() }
 
+// securityInput runs a command that security reads from stdin, which keeps its
+// arguments off the process list.
+var securityInput = func(command string) ([]byte, error) {
+	c := exec.Command("security", "-i") // exits with the status of the last command
+	c.Stdin = strings.NewReader(command)
+	return c.Output()
+}
+
 // Exit statuses of the security tool: the low byte of the Keychain's OSStatus.
 const (
 	kcNotFound  = 44 // errSecItemNotFound
@@ -119,7 +127,7 @@ func masterKey(create bool) ([]byte, error) {
 	}
 	h := hex.EncodeToString(k)
 	if useKeychain() {
-		_, err := security("add-generic-password", "-s", kcService, "-a", kcAccount, "-w", h)
+		_, err := securityInput(fmt.Sprintf("add-generic-password -s %s -a %s -w %s\n", kcService, kcAccount, h))
 		if err == nil {
 			key = k
 			return key, nil

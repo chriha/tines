@@ -254,3 +254,81 @@ func TestImportDoesNotReplaceConfigData(t *testing.T) {
 		})
 	}
 }
+
+func TestImportNotifyCommands(t *testing.T) {
+	const imported = `version: 1
+defaults:
+  notify_command: echo default
+targets:
+  - {id: t1, name: disk, kind: local, spec: /nowhere/target}
+streams:
+  - {id: s1, name: photos, source: {kind: local, spec: /nowhere/source}, targets: [t1], settings: {notify_command: echo stream}}
+`
+	tests := []struct {
+		name, answer        string
+		wantDefault, wantSt string
+	}{
+		{name: "confirmed", answer: "y\n", wantDefault: "echo default", wantSt: "echo stream"},
+		{name: "declined", answer: "n\n"},
+		{name: "enter declines", answer: "\n"},
+		{name: "no input declines", answer: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "in.yaml")
+			if err := os.WriteFile(file, []byte(imported), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := &runner.Env{Cfg: config.New(), CfgPath: filepath.Join(dir, "config.yaml")}
+			out := withStdio(t, tt.answer, func() {
+				if err := cmdImport(env, []string{file}); err != nil {
+					t.Error(err)
+				}
+			})
+			for _, cmd := range []string{`"echo default"`, `"echo stream"`} {
+				if !strings.Contains(out, cmd) {
+					t.Errorf("%s not shown in %q", cmd, out)
+				}
+			}
+			c, err := config.Load(env.CfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Defaults.NotifyCommand; got != tt.wantDefault {
+				t.Errorf("default notify_command = %q, want %q", got, tt.wantDefault)
+			}
+			if got := c.Streams[0].Settings.NotifyCommand; got != tt.wantSt {
+				t.Errorf("stream notify_command = %q, want %q", got, tt.wantSt)
+			}
+		})
+	}
+}
+
+// withStdio runs f with input as stdin and returns what it printed.
+func withStdio(t *testing.T, input string, f func()) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "in"), []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(filepath.Join(dir, "in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Create(filepath.Join(dir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stdin, stdout := os.Stdin, os.Stdout
+	defer func() { os.Stdin, os.Stdout = stdin, stdout }()
+	os.Stdin, os.Stdout = in, out
+	f()
+	b, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

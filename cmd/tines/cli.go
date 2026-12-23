@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -590,11 +591,51 @@ func cmdImport(env *runner.Env, args []string) error {
 	if (len(env.Cfg.Streams) > 0 || len(env.Cfg.Targets) > 0) && !*force {
 		return fmt.Errorf("a config with %d stream(s) and %d target(s) already exists; use --force to replace it (the old one is kept as %s.bak)", len(env.Cfg.Streams), len(env.Cfg.Targets), env.CfgPath)
 	}
+	ctx, stop := ctxSignal()
+	defer stop()
+	if err := confirmNotify(ctx, c); err != nil {
+		return err
+	}
 	c.Replaces(env.Cfg)
 	if err := c.Save(env.CfgPath); err != nil {
 		return err
 	}
 	fmt.Printf("imported %d stream(s) into %s\n", len(c.Streams), env.CfgPath)
+	return nil
+}
+
+// confirmNotify asks before imported notify commands are kept, and drops them on
+// anything but "y". They run through sh, and whoever can write to a target can
+// edit the config mirrored there.
+func confirmNotify(ctx context.Context, c *config.Config) error {
+	settings := []*config.Settings{&c.Defaults}
+	for i := range c.Streams {
+		settings = append(settings, &c.Streams[i].Settings)
+	}
+	var commands []string
+	for _, s := range settings {
+		if s.NotifyCommand != "" && !slices.Contains(commands, s.NotifyCommand) {
+			commands = append(commands, s.NotifyCommand)
+		}
+	}
+	if len(commands) == 0 {
+		return nil
+	}
+	fmt.Println("The imported config runs these commands when a backup fails:")
+	for _, cmd := range commands {
+		fmt.Printf("  %q\n", cmd)
+	}
+	answer, err := ask(ctx, "Keep them? [y/N] ")
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(answer, "y") {
+		return nil
+	}
+	for _, s := range settings {
+		s.NotifyCommand = ""
+	}
+	fmt.Println("Notify commands removed.")
 	return nil
 }
 

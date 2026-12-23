@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,52 +94,74 @@ func probeFlags() []string {
 }
 
 var (
-	encPassRe = regexp.MustCompile(`pass='(enc:v1:[A-Za-z0-9_-]+)'`)
+	encPassRe = regexp.MustCompile(`,pass='(enc:v1:[A-Za-z0-9_-]+)'`)
+	backendRe = regexp.MustCompile(`^:([a-z0-9]+),`)
 	obscMu    sync.Mutex
 	obscCache = map[string]string{}
 )
 
-// resolveArgs swaps encrypted passwords in rclone specs for the obscured form
-// rclone expects. Plaintext exists only in memory and in the rclone argv.
-func resolveArgs(args []string) ([]string, error) {
-	out := make([]string, len(args))
-	for i, a := range args {
-		var rerr error
-		out[i] = encPassRe.ReplaceAllStringFunc(a, func(m string) string {
-			enc := encPassRe.FindStringSubmatch(m)[1]
-			obscMu.Lock()
-			ob, ok := obscCache[enc]
-			obscMu.Unlock()
-			if !ok {
-				plain, err := secret.Decrypt(enc)
-				if err != nil {
-					rerr = err
-					return m
-				}
-				if ob, err = Obscure(context.Background(), plain); err != nil {
-					rerr = err
-					return m
-				}
-				obscMu.Lock()
-				obscCache[enc] = ob
-				obscMu.Unlock()
-			}
-			return "pass='" + ob + "'"
-		})
-		if rerr != nil {
-			return nil, rerr
-		}
+// obscured returns the form of an encrypted password that rclone expects.
+func obscured(enc string) (string, error) {
+	obscMu.Lock()
+	ob, ok := obscCache[enc]
+	obscMu.Unlock()
+	if ok {
+		return ob, nil
 	}
-	return out, nil
+	plain, err := secret.Decrypt(enc)
+	if err != nil {
+		return "", err
+	}
+	if ob, err = Obscure(context.Background(), plain); err != nil {
+		return "", err
+	}
+	obscMu.Lock()
+	obscCache[enc] = ob
+	obscMu.Unlock()
+	return ob, nil
+}
+
+// resolveArgs keeps passwords off rclone's command line, which other users can
+// read. A spec ":backend,…,pass='enc:v1:…':path" becomes "name,…:path", with the
+// remote "name" and its obscured password defined by the returned environment.
+// Each password gets its own remote, so source and target may differ.
+func resolveArgs(args []string) (out, env []string, err error) {
+	out = make([]string, len(args))
+	for i, a := range args {
+		out[i] = a
+		m := encPassRe.FindStringSubmatch(a)
+		if m == nil {
+			continue
+		}
+		backend := backendRe.FindStringSubmatch(a)
+		if backend == nil {
+			return nil, nil, errors.New("an encrypted password needs a spec of the form \":backend,…:path\"")
+		}
+		ob, err := obscured(m[1])
+		if err != nil {
+			return nil, nil, err
+		}
+		// The same password must give the same name: rclone only moves into a
+		// backup dir on the remote of the same name.
+		name := fmt.Sprintf("tines%x", sha256.Sum256([]byte(m[1])))[:17]
+		out[i] = name + encPassRe.ReplaceAllString(strings.TrimPrefix(a, ":"+backend[1]), "")
+		prefix := "RCLONE_CONFIG_" + strings.ToUpper(name) + "_"
+		env = append(env, prefix+"TYPE="+backend[1], prefix+"PASS="+ob)
+	}
+	return out, env, nil
 }
 
 // command builds an rclone invocation with secrets resolved.
 func command(ctx context.Context, args ...string) (*exec.Cmd, error) {
-	r, err := resolveArgs(args)
+	r, env, err := resolveArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	return exec.CommandContext(ctx, Bin(), r...), nil
+	cmd := exec.CommandContext(ctx, Bin(), r...)
+	if env != nil {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
+	return cmd, nil
 }
 
 func run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
