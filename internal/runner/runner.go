@@ -469,10 +469,9 @@ func Notify(st config.Stream, status, msg string) {
 	go c.Wait()
 }
 
-// Check recomputes drift for a target (dry run) and stores it.
-// A target that is not connected has no known sync state: the previous value
-// is kept and an error returned (rclone would report a dry run against an
-// unplugged /Volumes path as "everything is missing").
+// Check recomputes drift for a target (dry run) and stores it. A failed check
+// marks the sync state unknown. An unmounted volume fails before the dry run
+// (rclone would report an unplugged /Volumes path as "everything is missing").
 func (e *Env) Check(ctx context.Context, st config.Stream, t config.Target) (engine.Plan, error) {
 	if dir, bad := endpoint.UnmountedVolume(t.Spec); bad {
 		e.recordUnknown(st, t)
