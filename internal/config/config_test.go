@@ -3,6 +3,7 @@ package config
 import (
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -110,16 +111,24 @@ streams:
 		name     string
 		settings string // appended to the stream
 		want     Settings
+		wantErr  bool
 	}{
-		{"no settings key", "", inherited},
-		{"null settings", "    settings:\n", inherited},
-		{"empty settings", "    settings: {}\n", inherited},
-		{"some keys set", "    settings: {trash_retention_days: 7, excludes: [\"*.tmp\"]}\n", partial},
-		{"explicit zero values", "    settings: {trash_retention_days: 0, max_delete_percent: 0, transfers: 0, mirror_config: false, bandwidth_limit: \"\", excludes: []}\n", zeroed},
+		{name: "no settings key", want: inherited},
+		{name: "null settings", settings: "    settings:\n", want: inherited},
+		{name: "empty settings", settings: "    settings: {}\n", want: inherited},
+		{name: "unreadable value", settings: "    settings: {transfers: abc}\n", wantErr: true},
+		{name: "some keys set", settings: "    settings: {trash_retention_days: 7, excludes: [\"*.tmp\"]}\n", want: partial},
+		{name: "explicit zero values", settings: "    settings: {trash_retention_days: 0, max_delete_percent: 0, transfers: 0, mirror_config: false, bandwidth_limit: \"\", excludes: []}\n", want: zeroed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, err := Parse([]byte(base + tt.settings))
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), `stream "Photos"`) {
+					t.Fatalf("want an error naming the stream, got %v", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
