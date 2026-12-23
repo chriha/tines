@@ -43,7 +43,7 @@ type (
 		c   conn
 	}
 	prepMsg struct {
-		sid string
+		seq int // the planView that asked for it
 		ps  []*runner.Prepared
 	}
 	progMsg struct {
@@ -92,6 +92,7 @@ type model struct {
 	quitAsk bool // waiting for y to confirm quitting
 
 	plan          *planView
+	prepSeq       int // numbers each prepare, so results of cancelled ones are dropped
 	typ           *typed
 	edit          *form
 	menu          *menuView
@@ -108,6 +109,8 @@ type model struct {
 
 type planView struct {
 	stream    config.Stream
+	seq       int
+	cancel    context.CancelFunc // stops the prepare
 	preparing bool
 	ps        []*runner.Prepared
 	queue     []needRef
@@ -118,6 +121,7 @@ type planView struct {
 // dropPlan abandons the plan, if any, and releases its stream.
 func (m *model) dropPlan() {
 	if m.plan != nil {
+		m.plan.cancel()
 		m.plan.lock.Unlock()
 		m.plan = nil
 	}
@@ -489,19 +493,21 @@ func (m *model) startPrepare(st config.Stream) tea.Cmd {
 		m.fail(err.Error())
 		return nil
 	}
-	m.plan = &planView{stream: st, preparing: true, skipped: map[int]bool{}, lock: lock}
+	m.prepSeq++
+	seq := m.prepSeq
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	m.plan = &planView{stream: st, seq: seq, cancel: cancel, preparing: true, skipped: map[int]bool{}, lock: lock}
 	m.screen = scPlan
 	env := m.env
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		src := env.CheckSource(ctx, st)
-		return prepMsg{st.ID, env.PrepareAll(ctx, st, src)}
+		return prepMsg{seq, env.PrepareAll(ctx, st, src)}
 	}
 }
 
 func (m *model) onPrepared(p prepMsg) tea.Cmd {
-	if m.plan == nil || m.plan.stream.ID != p.sid {
+	if m.plan == nil || m.plan.seq != p.seq {
 		return nil
 	}
 	m.plan.preparing, m.plan.ps = false, p.ps
@@ -587,6 +593,12 @@ func (m *model) launch() tea.Cmd {
 	if st.Settings.Fill && len(go_) < len(pv.ps) {
 		m.dropPlan()
 		m.fail("fill mode needs every target - nothing was changed")
+		return nil
+	}
+	// here, not in the run goroutines: the UI may edit the config while they sync
+	if err := m.env.SnapshotConfig(go_); err != nil {
+		m.dropPlan()
+		m.fail("could not copy the config: " + err.Error())
 		return nil
 	}
 	lock := pv.lock

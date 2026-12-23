@@ -185,9 +185,12 @@ const (
 	DirNonEmpty
 )
 
-// Inspect classifies the top level of spec, ignoring tines' own files.
+// Inspect classifies the top level of spec, ignoring tines' own files and
+// SystemExcludes.
 func Inspect(ctx context.Context, spec string) (DirState, int, error) {
-	out, err := run(ctx, nil, append([]string{"lsf", "--max-depth", "1", spec}, netFlags()...)...)
+	args := append([]string{"lsf", "--max-depth", "1"}, excludeFlags(nil)...)
+	args = append(args, spec)
+	out, err := run(ctx, nil, append(args, netFlags()...)...)
 	if err != nil {
 		if Code(err) == CodeDirNotFound {
 			return DirMissing, 0, nil

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -379,7 +380,7 @@ func TestStreamIsLockedFromPreparingToTheEndOfThePlan(t *testing.T) {
 	}{
 		{"cancelled while preparing", func(m *model) { m.onKey(key("q")) }},
 		{"nothing to run", func(m *model) {
-			m.Update(prepMsg{"s3", nil})
+			m.Update(prepMsg{m.plan.seq, nil})
 			m.onKey(key("y"))
 		}},
 		{"replaced by the verification result", func(m *model) {
@@ -421,5 +422,41 @@ func TestRunningStreamIsNotPrepared(t *testing.T) {
 
 	if cmd != nil || !m.msgErr || m.screen != scDash {
 		t.Fatalf("locked stream must not be prepared (msg=%q)", m.msg)
+	}
+}
+
+func TestCancelledPrepareIsDiscarded(t *testing.T) {
+	r := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}
+	esc := tea.KeyMsg{Type: tea.KeyEsc}
+	for _, staleFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stale first %v", staleFirst), func(t *testing.T) {
+			m, _ := testModel(t)
+			m.sel = 2 // "Online only"
+			_, old := m.Update(r)
+			m.Update(esc)
+			_, cur := m.Update(r)
+			stale, fresh := old().(prepMsg), cur().(prepMsg)
+			for _, p := range stale.ps {
+				if p.Runnable() {
+					t.Errorf("esc must cancel the prepare, but target %q is runnable", p.Target.Name)
+				}
+			}
+			if staleFirst {
+				m.Update(stale)
+				if !m.plan.preparing || m.plan.ps != nil {
+					t.Fatal("result of the cancelled prepare was shown")
+				}
+				m.Update(fresh)
+			} else {
+				m.Update(fresh)
+				m.Update(stale)
+			}
+			if m.plan.preparing || len(m.plan.ps) != 1 || m.plan.ps[0] != fresh.ps[0] {
+				t.Fatalf("plan must show the latest prepare, got %+v", m.plan)
+			}
+			if !m.plan.ps[0].Runnable() {
+				t.Errorf("latest prepare must not be cancelled: %v", m.plan.ps[0].Blocks)
+			}
+		})
 	}
 }

@@ -253,8 +253,9 @@ tines import --from /Volumes/Backup/Photos      # any target path or rclone spec
 
 ### Scheduling
 
-`tines schedule Photos` prints a ready-to-paste crontab line. Run each stream once interactively first,
-so that targets are initialised and the safety confirmations have been given.
+`tines schedule Photos` prints a ready-to-paste crontab line. It sets `TINES_RCLONE` to the rclone found
+now, because cron's `PATH` is minimal; print the line again if rclone moves. Run each stream once
+interactively first, so that targets are initialised and the safety confirmations have been given.
 
 ## How it works
 
