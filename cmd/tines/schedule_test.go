@@ -87,12 +87,19 @@ func TestScheduleSetsTheRcloneItFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tests := []struct{ name, env, path string }{
+	empty := t.TempDir()
+	tests := []struct {
+		name, env, path string
+		wantErr         bool
+	}{
 		{name: "found in PATH", path: dir},
 		{name: "TINES_RCLONE", env: rclone},
+		{name: "relative TINES_RCLONE", env: "./rclone"},
+		{name: "rclone not found", path: empty, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(dir)
 			t.Setenv("TINES_RCLONE", tt.env)
 			t.Setenv("PATH", tt.path)
 			cfg := config.New()
@@ -110,10 +117,16 @@ func TestScheduleSetsTheRcloneItFound(t *testing.T) {
 			err = cmdSchedule(&runner.Env{Cfg: cfg}, []string{"s"})
 
 			w.Close()
-			if err != nil {
-				t.Fatal(err)
+			out, readErr := io.ReadAll(r)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
-			out, err := io.ReadAll(r)
+			if tt.wantErr {
+				if err == nil || len(out) != 0 {
+					t.Fatalf("error %v and output %q, want an error and no output", err, out)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
