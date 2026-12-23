@@ -11,6 +11,7 @@ import (
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/rclonetest"
 	"github.com/chriha/tines/internal/runner"
 	"github.com/chriha/tines/internal/state"
 )
@@ -73,9 +74,8 @@ func noInput(t *testing.T) {
 }
 
 func TestUnattendedRunThatCannotBackUpIsRecordedAndNotified(t *testing.T) {
-	if _, err := engine.Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := engine.Available()
+	rclonetest.Require(t, rcloneErr)
 	const (
 		unconfirmed = "blocked: not confirmed: "
 		noSource    = "blocked: source: "

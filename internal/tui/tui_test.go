@@ -13,15 +13,15 @@ import (
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/rclonetest"
 	"github.com/chriha/tines/internal/runner"
 	"github.com/chriha/tines/internal/state"
 )
 
 func testModel(t *testing.T) (*model, string) {
 	t.Helper()
-	if _, err := engine.Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := engine.Available()
+	rclonetest.Require(t, rcloneErr)
 	t.Setenv("TINES_STATE_DIR", t.TempDir())
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
@@ -327,9 +327,7 @@ func TestDuplicatesMarkAndDelete(t *testing.T) {
 
 func TestFillModeCanBeSwitchedOnAndRuns(t *testing.T) {
 	m, root := testModel(t)
-	if err := engine.CheckFileLists(); err != nil {
-		t.Skip(err)
-	}
+	rclonetest.Require(t, engine.CheckFileLists())
 	second := config.Target{ID: "t2", Name: "Second", Endpoint: config.Endpoint{Kind: "local", Spec: filepath.Join(root, "second")}}
 	m.env.Cfg.Targets = append(m.env.Cfg.Targets, second)
 	m.env.Cfg.Streams[2].Targets = append(m.env.Cfg.Streams[2].Targets, second)

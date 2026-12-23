@@ -6,12 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/chriha/tines/internal/rclonetest"
 )
 
 func TestFindAndDeleteDuplicates(t *testing.T) {
-	if _, err := Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
 	root := t.TempDir()
 	write := func(rel, content string, age time.Duration) {
 		p := filepath.Join(root, rel)

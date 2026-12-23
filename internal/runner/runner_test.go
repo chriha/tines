@@ -13,14 +13,14 @@ import (
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/rclonetest"
 	"github.com/chriha/tines/internal/state"
 )
 
 func setup(t *testing.T) (*Env, config.Stream, string, string) {
 	t.Helper()
-	if _, err := engine.Available(); err != nil {
-		t.Skip("rclone not installed")
-	}
+	_, rcloneErr := engine.Available()
+	rclonetest.Require(t, rcloneErr)
 	t.Setenv("TINES_STATE_DIR", t.TempDir())
 	d := t.TempDir()
 	src, dst := filepath.Join(d, "src"), filepath.Join(d, "dst")

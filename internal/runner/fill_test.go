@@ -10,6 +10,7 @@ import (
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/rclonetest"
 )
 
 func TestDistribute(t *testing.T) {
@@ -102,9 +103,7 @@ func TestDistributeSharesTheRoomOfOneVolume(t *testing.T) {
 func fillSetup(t *testing.T) (env *Env, st config.Stream, src, a, b string) {
 	t.Helper()
 	env, st, src, a = setup(t)
-	if err := engine.CheckFileLists(); err != nil {
-		t.Skip(err)
-	}
+	rclonetest.Require(t, engine.CheckFileLists())
 	b = filepath.Join(filepath.Dir(a), "dst2")
 	st.Settings.Fill = true
 	st.Targets = append(st.Targets, config.Target{ID: "t2", Name: "two", Endpoint: config.Endpoint{Kind: "local", Spec: b}})
