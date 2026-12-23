@@ -53,7 +53,13 @@ Before every commit — none of:
 - Never touch the user's real environment (config dir, mounted volumes, network).
 - Cover error paths and boundary values when the diff adds logic that warrants them.
 
+## Review triggers
+<!-- project-specific "a human must review this PR" cases for /harness:triage-prs, one per line (paths in CODEOWNERS count already) -->
+
 ## Never
 - Change dependencies without approval.
 - Add `//nolint`, skip tests, or loosen a check to get green.
 - Run `gofmt` over the whole tree in a feature diff — format only the files you changed.
+
+## Models
+implementer_model: sonnet    <!-- sonnet (default) | opus: run the whole implementer session on opus -->
