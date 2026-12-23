@@ -264,6 +264,14 @@ func (e *Env) recordCheck(st config.Stream, t config.Target, plan engine.Plan) {
 	})
 }
 
+// recordUnknown forgets the result of an earlier check, which a failed one can
+// no longer vouch for.
+func (e *Env) recordUnknown(st config.Stream, t config.Target) {
+	e.State.Update(st.ID, t.ID, func(_ *state.StreamState, ts *state.TargetState) {
+		ts.CheckedAt, ts.Behind, ts.BehindBytes = time.Time{}, -1, 0
+	})
+}
+
 // RecordBlocked stores a refused run as failed and notifies, so an unattended
 // backup that could not start does not go unnoticed.
 func (e *Env) RecordBlocked(p *Prepared) {
@@ -467,6 +475,7 @@ func Notify(st config.Stream, status, msg string) {
 // unplugged /Volumes path as "everything is missing").
 func (e *Env) Check(ctx context.Context, st config.Stream, t config.Target) (engine.Plan, error) {
 	if dir, bad := endpoint.UnmountedVolume(t.Spec); bad {
+		e.recordUnknown(st, t)
 		return engine.Plan{}, fmt.Errorf("volume %s is not mounted", dir)
 	}
 	var plan engine.Plan
@@ -477,10 +486,12 @@ func (e *Env) Check(ctx context.Context, st config.Stream, t config.Target) (eng
 		trash := engine.Join(t.Spec, engine.TrashDir+"/check")
 		plan, err = engine.DryRun(ctx, st.Source.Spec, t.Spec, trash, st.Settings, nil)
 	}
-	if err == nil {
-		e.recordCheck(st, t, plan)
+	if err != nil {
+		e.recordUnknown(st, t)
+		return plan, err
 	}
-	return plan, err
+	e.recordCheck(st, t, plan)
+	return plan, nil
 }
 
 // Verify compares content and stores the result.

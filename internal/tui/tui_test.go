@@ -370,3 +370,19 @@ func TestFillModeCanBeSwitchedOnAndRuns(t *testing.T) {
 		t.Error("a file that fits on the first target must not be copied to the second")
 	}
 }
+
+func TestFailedCheckShowsErrorAndMarksStateUnknown(t *testing.T) {
+	m, _ := testModel(t)
+	m.sel = 0 // "Offline only": its target is unplugged
+	m.env.State.Update("s1", "td", func(_ *state.StreamState, ts *state.TargetState) {
+		ts.CheckedAt, ts.Behind, ts.BehindBytes = time.Now(), 0, 7
+	})
+	cmd := m.dashKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	m.Update(cmd())
+	if !m.msgErr || !strings.Contains(m.msg, "Old stick") || !strings.Contains(m.msg, "is not mounted") {
+		t.Errorf("the check error must be shown, got %q (error %v)", m.msg, m.msgErr)
+	}
+	if ts, _ := m.env.State.Get("s1", "td"); ts.Behind != -1 || !ts.CheckedAt.IsZero() || ts.BehindBytes != 0 {
+		t.Errorf("sync state must be unknown: %+v", ts)
+	}
+}

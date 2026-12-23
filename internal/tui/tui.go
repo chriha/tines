@@ -238,6 +238,17 @@ func (m *model) checkStream(st config.Stream) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// failCheck reports a failed sync check in the status line, which holds one
+// line: the last one of an rclone error names the cause.
+func (m *model) failCheck(msg checkMsg) {
+	name := msg.tid
+	if t := m.env.Cfg.FindTarget(msg.tid); t != nil {
+		name = t.Name
+	}
+	lines := strings.Split(strings.TrimSpace(msg.err.Error()), "\n")
+	m.fail(fmt.Sprintf("sync check of %q failed: %s", name, lines[len(lines)-1]))
+}
+
 func (m *model) autoCheck() tea.Cmd {
 	if st := m.stream(); st != nil && !m.autoChk[st.ID] {
 		m.autoChk[st.ID] = true
@@ -264,6 +275,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case checkMsg:
 		delete(m.checking, msg.tid)
+		if msg.err != nil {
+			m.failCheck(msg)
+		}
 		return m, nil
 	case prepMsg:
 		return m, m.onPrepared(msg)
