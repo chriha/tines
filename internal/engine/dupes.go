@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -30,12 +31,11 @@ func (g DupeGroup) Reclaimable() int64 { return g.Size * int64(len(g.Files)-1) }
 
 var md5Re = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-const lsTimeLayout = "2006-01-02 15:04:05"
-
 // listForDupes lists every file below spec with size and modification time.
-// OS-generated files and tines' reserved folders are left out.
+// OS-generated files and tines' reserved folders are left out. The listing is
+// JSON because a file name may contain any separator, line breaks included.
 func listForDupes(ctx context.Context, spec string) ([]DupeFile, error) {
-	args := []string{"lsf", "-R", "--files-only", "--format", "stp", "--separator", lsSep}
+	args := []string{"lsjson", "-R", "--files-only", "--no-mimetype"}
 	for _, e := range append([]string{reserved}, SystemExcludes...) {
 		args = append(args, "--exclude", e)
 	}
@@ -44,19 +44,18 @@ func listForDupes(ctx context.Context, spec string) ([]DupeFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []DupeFile
-	for _, l := range strings.Split(string(out), "\n") {
-		parts := strings.SplitN(l, lsSep, 3)
-		if len(parts) != 3 || parts[2] == "" {
-			continue
-		}
-		f := DupeFile{Path: parts[2]}
-		var n int64
-		if _, err := fmt.Sscanf(parts[0], "%d", &n); err == nil {
-			f.Size = n
-		}
-		if t, err := time.ParseInLocation(lsTimeLayout, parts[1], time.Local); err == nil {
-			f.ModTime = t
+	var entries []struct {
+		Path, ModTime string
+		Size          int64
+	}
+	if err := json.Unmarshal(out, &entries); err != nil {
+		return nil, fmt.Errorf("read file listing: %w", err)
+	}
+	files := make([]DupeFile, 0, len(entries))
+	for _, e := range entries {
+		f := DupeFile{Path: e.Path, Size: e.Size}
+		if t, err := time.Parse(time.RFC3339Nano, e.ModTime); err == nil {
+			f.ModTime = t.Local()
 		}
 		files = append(files, f)
 	}
@@ -64,57 +63,74 @@ func listForDupes(ctx context.Context, spec string) ([]DupeFile, error) {
 }
 
 // hashFiles returns the MD5 of each path. Backends that store MD5 themselves
-// answer instantly; for the others the files are downloaded and hashed.
+// answer instantly; the files left without a sum are downloaded and hashed.
+// On error the map still holds the sums that were obtained; it is nil only when
+// ctx is done.
 func hashFiles(ctx context.Context, spec string, paths []string) (map[string]string, error) {
-	list, err := os.CreateTemp("", "tines-dupes-*")
-	if err != nil {
-		return nil, err
+	// hashsum reads and prints one name per line, so a name containing a line
+	// break can be neither passed in nor read back: it stays without a sum.
+	var want []string
+	for _, p := range paths {
+		if !strings.Contains(p, "\n") {
+			want = append(want, p)
+		}
 	}
-	defer os.Remove(list.Name())
-	list.WriteString(strings.Join(paths, "\n") + "\n")
-	list.Close()
-
-	sums := make(map[string]string, len(paths))
-	pass := func(download bool) (missing []string, err error) {
-		args := []string{"hashsum", "md5", spec, "--files-from-raw", list.Name()}
-		if download {
-			args = append(args, "--download")
-		}
-		out, err := run(ctx, nil, args...)
-		if err != nil && out == nil {
-			return nil, err
-		}
-		for _, l := range strings.Split(string(out), "\n") {
-			sum, path, ok := strings.Cut(l, "  ")
-			if !ok {
-				continue
-			}
-			if md5Re.MatchString(sum) {
-				sums[path] = sum
-			}
-		}
-		for _, p := range paths {
-			if _, ok := sums[p]; !ok {
-				missing = append(missing, p)
-			}
-		}
-		return missing, nil
+	sums := make(map[string]string, len(want))
+	if len(want) == 0 {
+		return sums, nil
 	}
-	missing, err := pass(false)
-	if err != nil && ctx.Err() != nil {
+	// An error of the native pass only matters for files still without a sum,
+	// and those are retried by download, which reports its own error.
+	err := hashPass(ctx, spec, want, sums)
+	var missing []string
+	for _, p := range want {
+		if _, ok := sums[p]; !ok {
+			missing = append(missing, p)
+		}
+	}
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case len(missing) == 0:
+		return sums, nil
+	}
+	err = hashPass(ctx, spec, missing, sums, "--download")
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if len(missing) > 0 && ctx.Err() == nil { // no native MD5: read the files
-		if _, err = pass(true); err != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+	return sums, err
+}
+
+// hashPass runs one rclone hashsum over paths and adds what it reports to sums,
+// also when it fails part way.
+func hashPass(ctx context.Context, spec string, paths []string, sums map[string]string, flags ...string) error {
+	list, err := os.CreateTemp("", "tines-dupes-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(list.Name())
+	_, err = list.WriteString(strings.Join(paths, "\n") + "\n")
+	if cerr := list.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	args := append([]string{"hashsum", "md5", spec, "--files-from-raw", list.Name()}, flags...)
+	out, err := run(ctx, nil, args...)
+	for _, l := range strings.Split(string(out), "\n") {
+		sum, path, ok := strings.Cut(l, "  ")
+		if ok && md5Re.MatchString(sum) {
+			sums[path] = sum
 		}
 	}
-	return sums, ctx.Err()
+	return err
 }
 
 // FindDuplicates scans spec for files with identical content. Only files that
 // share a size are hashed, so most files are never read. Zero-byte files are
-// ignored. skipped counts files that could not be hashed.
+// ignored. skipped counts files that could not be hashed. A hashing error is
+// returned together with the groups found among the files that were hashed.
 func FindDuplicates(ctx context.Context, spec string) (groups []DupeGroup, skipped int, err error) {
 	files, err := listForDupes(ctx, spec)
 	if err != nil {
@@ -138,9 +154,9 @@ func FindDuplicates(ctx context.Context, spec string) (groups []DupeGroup, skipp
 		return nil, 0, nil
 	}
 	sort.Strings(cand)
-	sums, err := hashFiles(ctx, spec, cand)
-	if err != nil {
-		return nil, 0, err
+	sums, hashErr := hashFiles(ctx, spec, cand)
+	if sums == nil {
+		return nil, 0, hashErr
 	}
 	byKey := map[string]*DupeGroup{}
 	for size, fs := range bySize {
@@ -182,7 +198,7 @@ func FindDuplicates(ctx context.Context, spec string) (groups []DupeGroup, skipp
 		}
 		return a.Files[0].Path < b.Files[0].Path
 	})
-	return groups, skipped, nil
+	return groups, skipped, hashErr
 }
 
 // DeleteFile permanently removes one file below spec. It is not moved to the

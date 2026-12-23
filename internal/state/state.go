@@ -114,7 +114,7 @@ func (s *Store) load() error {
 // would undo what they recorded in the meantime. If locking or re-reading
 // fails, fn only changes the copy in memory and the file is left alone.
 func (s *Store) change(fn func()) {
-	unlock, err := s.lockFile()
+	unlock, err := LockFile(s.path)
 	if err == nil {
 		defer unlock()
 		err = s.load()
@@ -127,11 +127,14 @@ func (s *Store) change(fn func()) {
 	_ = s.save()
 }
 
-func (s *Store) lockFile() (unlock func(), err error) {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+// LockFile takes an exclusive lock for rewriting the file at path, waiting for
+// other processes to release it. The lock is held on <path>.lock, because path
+// itself is replaced on every write.
+func LockFile(path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}

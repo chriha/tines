@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -200,5 +202,85 @@ func TestMarshalLeavesConfigUnchanged(t *testing.T) {
 	}
 	if len(out.Targets) != 2 {
 		t.Errorf("output lacks the stream's unregistered target: %+v", out.Targets)
+	}
+}
+
+func TestSaveRefusesToRevertChangesMadeSinceLoad(t *testing.T) {
+	target := Target{ID: "t", Name: "ssd", Endpoint: Endpoint{Kind: "local", Spec: "/b"}}
+	other := Target{ID: "o", Name: "nas", Endpoint: Endpoint{Kind: "local", Spec: "/c"}}
+	save := func(t *testing.T, c *Config, p string) {
+		t.Helper()
+		if err := c.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name    string
+		exists  bool // a config file is there when it is loaded
+		change  func(t *testing.T, p string)
+		wantErr string
+	}{
+		{name: "untouched file", exists: true, change: func(*testing.T, string) {}},
+		{name: "still no file", change: func(*testing.T, string) {}},
+		{name: "another process saved", exists: true, wantErr: "changed on disk",
+			change: func(t *testing.T, p string) {
+				c, err := Load(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Targets = append(c.Targets, other)
+				save(t, c, p)
+			}},
+		{name: "another process created the file", wantErr: "changed on disk",
+			change: func(t *testing.T, p string) {
+				c := New()
+				c.Targets = []Target{other}
+				save(t, c, p)
+			}},
+		{name: "file removed", exists: true, wantErr: "changed on disk",
+			change: func(t *testing.T, p string) {
+				if err := os.Remove(p); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "lock cannot be taken", exists: true, wantErr: ".lock",
+			change: func(t *testing.T, p string) {
+				if err := os.RemoveAll(p + ".lock"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(p+".lock", 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "c.yaml")
+			if tt.exists {
+				save(t, New(), p)
+			}
+			c, err := Load(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.change(t, p)
+			before, _ := os.ReadFile(p) // nil when there is no file
+			c.Targets = append(c.Targets, target)
+			err = c.Save(p)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Targets[0].Name = "renamed"
+				save(t, c, p) // its own earlier save is not a foreign change
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Save = %v, want an error containing %q", err, tt.wantErr)
+			}
+			if after, _ := os.ReadFile(p); !bytes.Equal(after, before) {
+				t.Fatalf("refused save changed the file:\n%s", after)
+			}
+		})
 	}
 }
