@@ -223,7 +223,10 @@ func (m *model) wizardKey(k tea.KeyMsg) tea.Cmd {
 		}
 	case wzSettings:
 		if sub, c := w.settings.update(k); sub {
-			m.applySettings(w)
+			if err := m.applySettings(w); err != nil {
+				w.err = err.Error()
+				return nil
+			}
 			w.step = wzReview
 		} else {
 			return c
@@ -341,14 +344,20 @@ func (m *model) initSettings(w *wizard) {
 	w.settings.focus()
 }
 
-func (m *model) applySettings(w *wizard) {
-	var r, d int
-	fmt.Sscanf(w.settings.value("retention"), "%d", &r)
-	fmt.Sscanf(w.settings.value("maxdel"), "%d", &d)
+func (m *model) applySettings(w *wizard) error {
+	r, err := w.settings.count("retention", "trash retention")
+	if err != nil {
+		return err
+	}
+	d, err := w.settings.count("maxdel", "mass-delete tripwire")
+	if err != nil {
+		return err
+	}
 	s := &w.stream.Settings
 	s.TrashRetentionDays, s.MaxDeletePercent = r, d
 	s.Fill = w.settings.flag("fill")
 	s.VerifyAfter, s.MirrorConfig = w.settings.flag("verify"), w.settings.flag("mirror")
+	return nil
 }
 
 func (m *model) finishWizard() tea.Cmd {

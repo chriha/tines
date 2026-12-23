@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -112,6 +114,16 @@ func (f *form) flag(key string) bool {
 		}
 	}
 	return false
+}
+
+// count reads a text field as a non-negative whole number; name is used in the error.
+func (f *form) count(key, name string) (int, error) {
+	v := f.value(key)
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s: %q must be a non-negative number", name, v)
+	}
+	return n, nil
 }
 
 // update handles navigation; returns true when enter is pressed on the last field.
