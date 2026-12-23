@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -139,12 +140,16 @@ func Run(env *runner.Env, wizard bool) error {
 	if wizard || len(env.Cfg.Streams) == 0 {
 		m.startWizard(nil)
 	}
-	// Bubble Tea does not handle SIGHUP. Staying registered until the runs have
-	// stopped also keeps a second signal from killing tines before rclone.
+	// Signals end the program through ctx only: Bubble Tea's handler knows no
+	// SIGHUP and can deadlock with a cancelled context. Staying registered until
+	// the runs have stopped keeps a second signal from killing tines before rclone.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
 	m.stopRuns()
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil // asked to quit by a signal
+	}
 	return err
 }
 
