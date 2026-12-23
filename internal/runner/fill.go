@@ -164,15 +164,7 @@ func (e *Env) planFill(ctx context.Context, st config.Stream) ([]*share, []engin
 	if err := errors.Join(errs...); err != nil {
 		return nil, nil, err
 	}
-	rooms := map[string]*int64{} // targets on the same volume share its free space
-	for i, t := range st.Targets {
-		if root, ok := endpoint.VolumeRoot(t.Spec); ok && drives[i].room != nil {
-			if r := rooms[root]; r != nil {
-				drives[i].room = r
-			}
-			rooms[root] = drives[i].room
-		}
-	}
+	shareRooms(st.Targets, drives)
 	shares, left := distribute(src, drives)
 	for i, d := range drives {
 		shares[i].dest.Count = int64(len(d.have))
@@ -181,6 +173,19 @@ func (e *Env) planFill(ctx context.Context, st config.Stream) ([]*share, []engin
 		}
 	}
 	return shares, left, nil
+}
+
+// shareRooms makes targets on the same volume share its free space.
+func shareRooms(targets []config.Target, drives []*drive) {
+	rooms := map[string]*int64{}
+	for i, t := range targets {
+		if root, ok := endpoint.VolumeRoot(t.Spec); ok && drives[i].room != nil {
+			if r := rooms[root]; r != nil {
+				drives[i].room = r
+			}
+			rooms[root] = drives[i].room
+		}
+	}
 }
 
 // inspectDrive reads what a target holds, what of it is outdated and how much

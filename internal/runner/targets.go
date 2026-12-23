@@ -38,6 +38,7 @@ const (
 	RowUnknown                   // included, but the target could not be compared
 	RowExclSys                   // not synced: OS-generated or tines-reserved
 	RowExclRule                  // not synced: matches an exclude pattern
+	RowNoRoom                    // fill mode: fits on no target
 )
 
 // Synced reports whether the file takes part in the sync.
@@ -171,6 +172,7 @@ func (p *Preview) Rows(target int) []Row {
 // Summary counts rows per state.
 type Summary struct {
 	New, Update, Trash, Same, Elsewhere, Unknown, Excluded int
+	NoRoom                                                 int
 	Bytes                                                  int64 // to copy
 }
 
