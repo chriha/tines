@@ -122,3 +122,46 @@ func TestPreviewSourceAndDryRunAgainstRealRclone(t *testing.T) {
 		t.Fatalf("dry-run changes wrong: %+v", ops)
 	}
 }
+
+func TestVerifyAgainstRealRclone(t *testing.T) {
+	if _, err := Available(); err != nil {
+		t.Skip("rclone not installed")
+	}
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	t.Setenv("RCLONE_CONFIG", filepath.Join(d, "rclone.conf"))
+	src, same, empty := filepath.Join(d, "src"), filepath.Join(d, "same"), filepath.Join(d, "empty")
+	for _, dir := range []string{src, same, empty} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{src, same} {
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name    string
+		dst     string
+		wantErr bool
+		wantOK  bool
+	}{
+		{name: "identical target", dst: same, wantOK: true},
+		{name: "differences are a result", dst: empty},
+		// nothing listens on port 1: rclone exits 1 without any output;
+		// pass is the obscured form of the dummy password "x"
+		{name: "unreachable target", dst: ":ftp,host=127.0.0.1,port=1,user=nobody,pass=U3uPZkjSGV_qzGD6wC69LAI:/backup", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := Verify(context.Background(), src, tt.dst, config.Settings{}, nil)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			if err == nil && v.OK() != tt.wantOK {
+				t.Fatalf("OK = %v, want %v: %+v", v.OK(), tt.wantOK, v)
+			}
+		})
+	}
+}
