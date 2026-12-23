@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -497,7 +498,10 @@ func (m *model) startPrepare(st config.Stream) tea.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	m.plan = &planView{stream: st, seq: seq, cancel: cancel, preparing: true, skipped: map[int]bool{}}
 	m.screen = scPlan
-	env := m.env
+	// copied here, not in the command: the UI may edit the config meanwhile
+	env := *m.env
+	env.Cfg = env.Cfg.Clone()
+	st.Targets = slices.Clone(st.Targets)
 	return func() tea.Msg {
 		defer cancel()
 		src := env.CheckSource(ctx, st)
