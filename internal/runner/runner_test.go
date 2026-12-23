@@ -345,19 +345,8 @@ func TestMarkerReadErrorDecidesWhetherTargetIsUnclaimed(t *testing.T) {
 	}
 }
 
-// failMarkerRead puts a wrapper in front of rclone that fails every "cat" with
-// the given exit code and passes all other commands through.
+// failMarkerRead fails every "cat" with the given exit code.
 func failMarkerRead(t *testing.T, code int) {
 	t.Helper()
-	rclone, err := exec.LookPath(engine.Bin())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(t.TempDir(), "rclone")
-	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = cat ] && exit %d\nexec \"$TINES_TEST_RCLONE\" \"$@\"\n", code)
-	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TINES_TEST_RCLONE", rclone)
-	t.Setenv("TINES_RCLONE", p)
+	fakeRclone(t, fmt.Sprintf(`[ "$1" = cat ] && exit %d`, code))
 }

@@ -207,7 +207,9 @@ func inspectDrive(ctx context.Context, st config.Stream, t config.Target, inSour
 	}
 	if c, ok := engine.About(ctx, t.Spec); ok {
 		// Keep 1% (at most 1 GiB) free for the filesystem's own bookkeeping.
-		room := max(c.Free-min(c.Total/100, 1<<30), 0)
+		// Expired trash is free too: Execute prunes it before it syncs.
+		free := c.Free + expiredTrashSize(ctx, t.Spec, st.Settings.TrashRetentionDays)
+		room := max(free-min(c.Total/100, 1<<30), 0)
 		d.room = &room
 	}
 	return d, nil
