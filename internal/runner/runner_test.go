@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,4 +248,52 @@ func TestASuccessfulRunRecordsTheBackupSize(t *testing.T) {
 	if len(ts.Sizes) != 1 || ts.Sizes[0].Bytes != 8 {
 		t.Errorf("sizes %+v", ts.Sizes)
 	}
+}
+
+func TestMarkerReadErrorDecidesWhetherTargetIsUnclaimed(t *testing.T) {
+	tests := []struct {
+		name    string
+		code    int
+		blocked bool
+	}{
+		{"generic error", 1, true},
+		{"temporary error", 5, true},
+		{"fatal error", 7, true},
+		{"directory not found", engine.CodeDirNotFound, false},
+		{"file not found", engine.CodeFileNotFound, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env, st, src, _ := setup(t)
+			ctx := context.Background()
+			write(t, filepath.Join(src, "a.txt"), "A")
+			failMarkerRead(t, tc.code)
+
+			p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+
+			if p.Runnable() == tc.blocked {
+				t.Fatalf("blocked = %v, want %v (blocks: %v)", !p.Runnable(), tc.blocked, p.Blocks)
+			}
+			if tc.blocked && len(p.Needs) != 0 {
+				t.Fatalf("a blocked target must not offer init or adopt: %+v", p.Needs)
+			}
+		})
+	}
+}
+
+// failMarkerRead puts a wrapper in front of rclone that fails every "cat" with
+// the given exit code and passes all other commands through.
+func failMarkerRead(t *testing.T, code int) {
+	t.Helper()
+	rclone, err := exec.LookPath(engine.Bin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "rclone")
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = cat ] && exit %d\nexec \"$TINES_TEST_RCLONE\" \"$@\"\n", code)
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TINES_TEST_RCLONE", rclone)
+	t.Setenv("TINES_RCLONE", p)
 }
