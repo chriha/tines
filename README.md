@@ -33,14 +33,14 @@ around making those mistakes hard to make.
 |---|---|
 | **Plan first** | Every run starts with a dry run that lists what will be copied, overwritten and trashed. Nothing is written until you confirm. |
 | **Trash, not delete** | Files that are overwritten or removed on a target are *moved* to `<target>/.tines-trash/<timestamp>/`. Trash is only pruned after your retention period (default 90 days). |
-| **Target markers** | A target gets a `.tines-target.json` marker. `tines` refuses to write into a folder with a marker from a different stream, and into a non-empty folder without a marker unless you type `adopt`. |
+| **Target markers** | A target gets a `.tines-target.json` marker. `tines` refuses to write into a folder with a marker from a different stream (if it carries this stream's ID or name, as after re-adding a stream or target, you can type `reclaim`), and into a non-empty folder without a marker unless you type `adopt`. |
 | **Unplugged drive detection** | A missing `/Volumes/X` (or `/media/...`) is never silently recreated on your boot disk. |
 | **Mass-delete tripwire** | A plan that would trash more than N% of a target (default 20%) needs a typed confirmation. So does an empty source. |
 | **No overlaps** | Source and targets (and targets of other streams) may never be the same folder or nested inside each other. |
 | **One run at a time** | A per-stream lock prevents concurrent runs, even across processes. |
 | **Free-space check** | If the plan copies more than the target has free, the run is blocked before anything is written; a target that would end up over 90% full gets a warning. |
 | **Verify** | Optional checksum verification after each run, or on demand with `tines verify`. It is read-only. |
-| **Typed confirmations** | Risky steps require typing a word (`init`, `adopt`, `delete`, `empty`), not just pressing `y`. |
+| **Typed confirmations** | Risky steps require typing a word (`init`, `adopt`, `reclaim`, `delete`, `empty`), not just pressing `y`. |
 | **Deleting a stream is safe** | Removing a stream or target only edits the config. Backup data is never touched. |
 
 ## Features
