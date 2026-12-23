@@ -5,6 +5,7 @@ package state
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -110,13 +111,19 @@ func (s *Store) load() error {
 
 // change applies fn to the state on disk and saves it. Other tines processes
 // write the same file, so it is re-read under a lock: saving our older copy
-// would undo what they recorded in the meantime.
+// would undo what they recorded in the meantime. If locking or re-reading
+// fails, fn only changes the copy in memory and the file is left alone.
 func (s *Store) change(fn func()) {
-	if unlock, err := LockFile(s.path); err == nil {
+	unlock, err := LockFile(s.path)
+	if err == nil {
 		defer unlock()
-		_ = s.load()
+		err = s.load()
 	}
 	fn()
+	if err != nil {
+		log.Printf("tines: state not saved: %v", err)
+		return
+	}
 	_ = s.save()
 }
 

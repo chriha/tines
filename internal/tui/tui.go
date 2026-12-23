@@ -2,9 +2,11 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"strings"
@@ -140,6 +142,18 @@ type menuView struct {
 	acts  []func(m *model) tea.Cmd
 }
 
+// holdLog keeps log output off the screen until release, which writes out what
+// was logged in the meantime.
+func holdLog() (release func()) {
+	out := log.Writer()
+	var held bytes.Buffer
+	log.SetOutput(&held)
+	return func() {
+		log.SetOutput(out)
+		fmt.Fprint(out, held.String())
+	}
+}
+
 // Run starts the TUI.
 func Run(env *runner.Env, wizard bool) error {
 	m := &model{
@@ -150,6 +164,7 @@ func Run(env *runner.Env, wizard bool) error {
 	if wizard || len(env.Cfg.Streams) == 0 {
 		m.startWizard(nil)
 	}
+	defer holdLog()() // stderr would print over the alternate screen
 	// Signals end the program through ctx only: Bubble Tea's handler knows no
 	// SIGHUP and can deadlock with a cancelled context. Staying registered until
 	// the runs have stopped keeps a second signal from killing tines before rclone.
