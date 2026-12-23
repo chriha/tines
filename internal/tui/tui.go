@@ -706,18 +706,13 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 	}
 	st := m.stream()
 	f := m.edit
-	atoi := func(key string) (int, error) {
-		var n int
-		if v := f.value(key); v != "" {
-			if _, err := fmt.Sscanf(v, "%d", &n); err != nil || n < 0 {
-				return 0, fmt.Errorf("%q must be a non-negative number", f.value(key))
-			}
-		}
-		return n, nil
+	var tr int
+	var e1 error
+	if f.value("transfers") != "" { // empty leaves the number of transfers to rclone
+		tr, e1 = f.count("transfers", "parallel transfers")
 	}
-	tr, e1 := atoi("transfers")
-	ret, e2 := atoi("retention")
-	md, e3 := atoi("maxdel")
+	ret, e2 := f.count("retention", "trash retention")
+	md, e3 := f.count("maxdel", "mass-delete tripwire")
 	for _, e := range []error{e1, e2, e3} {
 		if e != nil {
 			m.fail(e.Error())
