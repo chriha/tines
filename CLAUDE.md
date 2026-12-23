@@ -15,6 +15,7 @@ Go CLI/TUI (`github.com/chriha/tines`). Docs: README.md.
 
 ## Git
 - Branches: `<type>/<id>-<slug>`; Conventional Commits; PRs closed via the tracker's closing keyword. Agents open drafts and never merge or mark ready.
+- Breaking changes: `<type>!: <what>` (or `<type>(<scope>)!: <what>`) in commit subjects, PR titles and ticket titles, when users must change something to upgrade: a documented CLI flag, command, key binding, config key, on-disk format or machine-read output is removed or changes incompatibly. `scripts/release.sh` reads it from the commit subject as a major bump (v2+ is refused without `MAJOR=1`).
 
 ## Agent workflow
 Ticket pipeline via the `harness` plugin: `/harness:ticket`, `/harness:work`, `/harness:review`, `/harness:work-on-comments`.

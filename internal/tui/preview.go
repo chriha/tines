@@ -36,7 +36,7 @@ func (f pvFilter) label() string {
 func (f pvFilter) keep(s runner.RowState) bool {
 	switch f {
 	case pfChanges:
-		return s.Changes()
+		return s.Changes() || s == runner.RowNoRoom // a file that cannot be copied is a pending change
 	case pfSynced:
 		return s.Synced()
 	case pfExcluded:
@@ -200,6 +200,8 @@ func look(s runner.RowState) rowLook {
 		return rowLook{"= in sync", lipgloss.NewStyle().Foreground(cText), ""}
 	case runner.RowElsewhere:
 		return rowLook{"· elsewhere", sDim, "stored on another target"}
+	case runner.RowNoRoom:
+		return rowLook{"! no room", sRed, "fits on no target"}
 	case runner.RowUnknown:
 		return rowLook{"? unknown", lipgloss.NewStyle().Foreground(cText), ""}
 	case runner.RowExclRule:
@@ -240,6 +242,9 @@ func (m *model) viewPreview() (string, string) {
 	s := v.sum
 	sum := fmt.Sprintf("%s  %s  %s  %s  %s", sGreen.Render(fmt.Sprintf("+%d new", s.New)), sYellow.Render(fmt.Sprintf("~%d updated", s.Update)),
 		sRed.Render(fmt.Sprintf("-%d to trash", s.Trash)), fmt.Sprintf("%d in sync", s.Same), sDim.Render(fmt.Sprintf("%d not synced", s.Excluded)))
+	if s.NoRoom > 0 {
+		sum = sRed.Render(fmt.Sprintf("! %d file(s) fit on no target, a run is blocked", s.NoRoom)) + "  " + sum
+	}
 	if s.Elsewhere > 0 {
 		sum += sDim.Render(fmt.Sprintf("  %d on other targets", s.Elsewhere))
 	}

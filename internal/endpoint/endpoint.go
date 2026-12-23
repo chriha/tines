@@ -4,7 +4,9 @@ package endpoint
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/secret"
@@ -316,6 +319,30 @@ func resolve(p string) string {
 		}
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent
+	}
+}
+
+// Disk identifies the filesystem a local spec lives on, or will once its
+// folders are created. Mounted network shares count as filesystems too.
+func Disk(spec string) (uint64, bool) {
+	if !IsLocal(spec) {
+		return 0, false
+	}
+	p := resolve(spec)
+	for {
+		fi, err := os.Stat(p)
+		if err == nil {
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			if !ok {
+				return 0, false
+			}
+			return uint64(st.Dev), true
+		}
+		parent := filepath.Dir(p)
+		if !errors.Is(err, fs.ErrNotExist) || parent == p {
+			return 0, false
+		}
+		p = parent
 	}
 }
 

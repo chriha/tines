@@ -26,6 +26,7 @@ branch: `<type>/<ticket>-<slug>`, lowercase, ≤ 60 chars after the type
 commit types: feat|fix|docs|style|refactor|perf|test|chore|ci
 max subject length: 72
 ticket id in commit subject: no
+breaking changes: `<type>!: <what>` or `<type>(<scope>)!: <what>` in commit subjects, PR titles and ticket titles, when users must change something to upgrade (a documented CLI flag, command, key binding, config key, on-disk format or machine-read output is removed or changes incompatibly); `scripts/release.sh` reads it from the commit subject as a major bump (v2+ is refused without `MAJOR=1`)
 Co-Authored-By: Claude <noreply@anthropic.com>
 
 ## Plan-first triggers
