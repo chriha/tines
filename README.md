@@ -135,6 +135,7 @@ Each stream has a mode. Set it in the wizard, with `e` on the dashboard, or with
 - **All targets must be connected** for every run, because they hold one backup together. `--target` is refused.
 - Files stay on the target they are on. If a changed file no longer fits there, the new version goes to another target and then the old one moves to trash.
 - A run is blocked before anything is written if the files do not fit on all targets together. tines leaves 1% of each target (at most 1 GiB) free.
+- Local targets on the same filesystem (two folders on one disk or mounted share) share its free space. tines cannot detect this for remotes (two paths on one SFTP server or cloud account) or for APFS volumes of one container: each counts the full free space, so a run can fill up partway.
 - A target that does not report its free space (some cloud remotes) never counts as full, so put it last.
 - To restore, copy the contents of all targets into one folder.
 - Switching from `mirror` to `fill` keeps the copies you already have; only new files are stored once.
@@ -151,6 +152,7 @@ Press **`s`** on a stream for a scrollable, read-only list of every source file 
 | `= in sync` | included, already identical |
 | `· skipped` (muted) | **not synced**: matches one of your excludes, or is an OS system file |
 | `· elsewhere` (muted) | `fill` mode: stored on another target of the stream |
+| `! no room` | `fill` mode: fits on no target; a run is blocked |
 | `? unknown` | included, but the target is offline so it could not be compared |
 
 `tab` switches target, `m` cycles the filter (all / changes only / synced only / not synced), `g` `G` jump to the ends, `r` reloads.
@@ -254,8 +256,10 @@ tines import --from /Volumes/Backup/Photos      # any target path or rclone spec
 ### Scheduling
 
 `tines schedule Photos` prints a ready-to-paste crontab line. It sets `TINES_RCLONE` to the rclone found
-now, because cron's `PATH` is minimal; print the line again if rclone moves. Run each stream once
-interactively first, so that targets are initialised and the safety confirmations have been given.
+now, because cron's `PATH` is minimal. If `TINES_CONFIG` or `TINES_STATE_DIR` is set in your shell, the line
+sets it too (as an absolute path), so scheduled runs use the same config and state. Print the line again if
+rclone moves or one of these variables changes. Run each stream once interactively first, so that targets are
+initialised and the safety confirmations have been given.
 
 ## How it works
 
