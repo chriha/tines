@@ -42,13 +42,17 @@ func IsEncrypted(s string) bool { return strings.HasPrefix(s, Prefix) }
 
 func keyFile() string { return filepath.Join(filepath.Dir(config.Path()), "secret.key") }
 
-func useKeychain() bool {
+// useKeychain and security are variables so tests can stand in for the Keychain.
+var useKeychain = func() bool {
 	if os.Getenv("TINES_NO_KEYCHAIN") != "" || runtime.GOOS != "darwin" {
 		return false
 	}
 	_, err := exec.LookPath("security")
 	return err == nil
 }
+
+// security runs the macOS security tool.
+var security = func(args ...string) ([]byte, error) { return exec.Command("security", args...).Output() }
 
 // masterKey loads the key, creating it on first use.
 func masterKey() ([]byte, error) {
@@ -58,7 +62,7 @@ func masterKey() ([]byte, error) {
 		return key, nil
 	}
 	if useKeychain() {
-		out, err := exec.Command("security", "find-generic-password", "-s", kcService, "-a", kcAccount, "-w").Output()
+		out, err := security("find-generic-password", "-s", kcService, "-a", kcAccount, "-w")
 		if err == nil {
 			if k, err := hex.DecodeString(strings.TrimSpace(string(out))); err == nil && len(k) == 32 {
 				key = k
@@ -78,7 +82,7 @@ func masterKey() ([]byte, error) {
 	}
 	h := hex.EncodeToString(k)
 	if useKeychain() {
-		if exec.Command("security", "add-generic-password", "-U", "-s", kcService, "-a", kcAccount, "-w", h).Run() == nil {
+		if _, err := security("add-generic-password", "-U", "-s", kcService, "-a", kcAccount, "-w", h); err == nil {
 			key = k
 			return key, nil
 		}
