@@ -84,7 +84,7 @@ func TestOverlapRemotes(t *testing.T) {
 		{"sftp other port", sftp + "/srv", ":sftp,host='h',user='me',port='2222':/srv", false},
 		{"sftp paths keep case", sftp + "/Srv", sftp + "/srv", false},
 		{"other protocol", sftp + "/media", smb + "media", false},
-		{"quoted delimiters in a value", ":sftp,host='h',user='a,b:''c':/srv", ":sftp,host='h',user='a,b:''c':/srv/x", true},
+		{"quoted delimiters in a value", ":sftp,host='h',user='a,b:''c':/srv", ":sftp,user='a,b:''c',host='h':/srv/x", true},
 		{"backend without host, same url", dav + "a", ":webdav,url='https://a.example/dav',pass='y':a/b", true},
 		{"backend without host, other url", dav + "a", ":webdav,url='https://b.example/dav':a", false},
 		{"remote root contains folder", "nas:", "nas:backup", true},
