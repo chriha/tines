@@ -573,6 +573,11 @@ func (m *model) launch() tea.Cmd {
 		m.fail("fill mode needs every target - nothing was changed")
 		return nil
 	}
+	// here, not in the run goroutines: the UI may edit the config while they sync
+	if err := m.env.SnapshotConfig(go_); err != nil {
+		m.fail("could not copy the config: " + err.Error())
+		return nil
+	}
 	lock, err := state.LockStream(st.ID)
 	if err != nil {
 		m.fail(err.Error())
