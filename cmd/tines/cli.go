@@ -428,6 +428,11 @@ func connStr(d time.Duration, err error) string {
 	return "○ unreachable"
 }
 
+// cronLine builds the crontab line for one stream.
+func cronLine(sched, rclone, exe, stream string) string {
+	return ""
+}
+
 func cmdSchedule(env *runner.Env, args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: tines schedule <stream>")
