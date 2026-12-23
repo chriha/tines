@@ -451,3 +451,25 @@ func TestExecuteLeavesTheStateOfOtherTargetsAlone(t *testing.T) {
 		t.Fatalf("state of the first target changed: %v -> %v", before.CheckedAt, after.CheckedAt)
 	}
 }
+
+func TestFailedCheckForgetsEarlierResult(t *testing.T) {
+	for _, fill := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fill %v", fill), func(t *testing.T) {
+			env, st, src, _ := setup(t)
+			st.Settings.Fill = fill
+			write(t, filepath.Join(src, "a.txt"), "A")
+			if _, err := env.Check(context.Background(), st, st.Targets[0]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(src); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.Check(context.Background(), st, st.Targets[0]); err == nil {
+				t.Fatal("check without a source must fail")
+			}
+			if ts, _ := env.State.Get(st.ID, st.Targets[0].ID); ts.Behind != -1 || !ts.CheckedAt.IsZero() || ts.BehindBytes != 0 {
+				t.Errorf("sync state must be unknown: %+v", ts)
+			}
+		})
+	}
+}
