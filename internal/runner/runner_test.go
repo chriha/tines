@@ -501,3 +501,29 @@ func TestFailedCheckForgetsEarlierResult(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedPrepareForgetsEarlierResult(t *testing.T) {
+	for _, fill := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fill %v", fill), func(t *testing.T) {
+			env, st, src, dst := setup(t)
+			st.Settings.Fill = fill
+			ctx := context.Background()
+			// Fill mode only dry runs files that are on both sides.
+			write(t, filepath.Join(src, "a.txt"), "A")
+			write(t, filepath.Join(dst, "a.txt"), "A")
+			if _, err := env.Check(ctx, st, st.Targets[0]); err != nil {
+				t.Fatal(err)
+			}
+			fakeRclone(t, `case " $* " in *" --dry-run "*) exit 1;; esac`)
+
+			p := env.PrepareAll(ctx, st, env.CheckSource(ctx, st))[0]
+
+			if p.Runnable() {
+				t.Fatal("prepare with a failing dry run must be blocked")
+			}
+			if ts, _ := env.State.Get(st.ID, st.Targets[0].ID); ts.Behind != -1 || !ts.CheckedAt.IsZero() || ts.BehindBytes != 0 {
+				t.Errorf("sync state must be unknown: %+v", ts)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -272,6 +273,34 @@ func TestUnmountRefusesNonRemovableAndUnplugged(t *testing.T) {
 	}
 }
 
+func TestDuplicatesScanError(t *testing.T) {
+	group := engine.DupeGroup{Size: 1, Files: []engine.DupeFile{{Path: "kept-a", Size: 1}, {Path: "kept-b", Size: 1}}}
+	tests := []struct {
+		name   string
+		groups []engine.DupeGroup
+		want   []string
+	}{
+		{"nothing found shows the error", nil, []string{"permission denied"}},
+		{"found groups stay next to the error", []engine.DupeGroup{group}, []string{"permission denied", "kept-a", "kept-b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := testModel(t)
+			m.w, m.h = 100, 30
+			m.dup, m.screen = &dupView{id: 1, loading: true, marked: map[string]bool{}}, scDupes
+
+			m.onDupScan(dupScanMsg{1, tt.groups, 0, errors.New("permission denied")})
+
+			view := ansi.Strip(m.View())
+			for _, w := range tt.want {
+				if !strings.Contains(view, w) {
+					t.Errorf("view lacks %q:\n%s", w, view)
+				}
+			}
+		})
+	}
+}
+
 func TestDuplicatesMarkAndDelete(t *testing.T) {
 	m, root := testModel(t)
 	dir := filepath.Join(root, "dups")
@@ -422,6 +451,33 @@ func TestRunningStreamIsNotPrepared(t *testing.T) {
 
 	if cmd != nil || !m.msgErr || m.screen != scDash {
 		t.Fatalf("locked stream must not be prepared (msg=%q)", m.msg)
+	}
+}
+
+func TestPreviewWarnsAboutFilesThatFitOnNoTarget(t *testing.T) {
+	m, _ := testModel(t)
+	rclonetest.Require(t, engine.CheckFileLists())
+	st := m.env.Cfg.Streams[2]
+	st.Settings.Fill = true
+	// sparse: larger than any test disk, but takes no space
+	huge := filepath.Join(st.Source.Spec, "huge.bin")
+	if err := os.WriteFile(huge, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(huge, 1<<43); err != nil {
+		t.Fatal(err)
+	}
+
+	m.Update(m.openPreview(st)())
+	m.pvw.filter = pfChanges
+	m.pvw.rebuild(false)
+	body, _ := m.viewPreview()
+
+	out := plain(body)
+	for _, want := range []string{"! no room", "huge.bin", "1 file(s) fit on no target"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("preview lacks %q:\n%s", want, out)
+		}
 	}
 }
 
