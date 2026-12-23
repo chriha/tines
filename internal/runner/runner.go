@@ -440,6 +440,12 @@ func pruneTrash(ctx context.Context, targetSpec string, days int) int {
 	return n
 }
 
+// SnapshotConfig marshals the config for the mirror copy of each prepared
+// target. Call it on the goroutine that owns Cfg, before Execute runs elsewhere.
+func (e *Env) SnapshotConfig(ps []*Prepared) error {
+	return nil // not implemented
+}
+
 // MirrorConfig stores a copy of the whole config inside the target so a lost
 // machine does not mean a lost setup. Restore with `tines import --from`.
 func (e *Env) MirrorConfig(ctx context.Context, t config.Target) error {
