@@ -4,8 +4,11 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -85,6 +88,7 @@ type model struct {
 	capTried map[string]time.Time // last capacity read attempt per target
 	forceCap map[string]bool      // read capacity on the next ping regardless of age
 	running  map[string]context.CancelFunc
+	runWG    sync.WaitGroup // the goroutines of the running backups
 	ch       chan tea.Msg
 
 	msg     string
@@ -135,15 +139,32 @@ func Run(env *runner.Env, wizard bool) error {
 	if wizard || len(env.Cfg.Streams) == 0 {
 		m.startWizard(nil)
 	}
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// Bubble Tea does not handle SIGHUP. Staying registered until the runs have
+	// stopped also keeps a second signal from killing tines before rclone.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
 	m.stopRuns()
 	return err
 }
 
-// stopRuns cancels the running backups.
+// stopRuns cancels the running backups and waits for them: the stream locks are
+// released when the process exits, and rclone must not outlive them.
 func (m *model) stopRuns() {
 	for _, c := range m.running {
 		c()
+	}
+	done := make(chan struct{})
+	go func() {
+		m.runWG.Wait()
+		close(done)
+	}()
+	for {
+		select {
+		case <-m.ch: // nothing else reads it now, and a run must not block on it
+		case <-done:
+			return
+		}
 	}
 }
 
@@ -628,6 +649,7 @@ func (m *model) launch() tea.Cmd {
 		}
 		m.runs[p.Target.ID] = &runView{Phase: phase}
 	}
+	m.runWG.Add(1)
 	go func() {
 		var err error
 		if st.Settings.Fill { // one after another; outdated copies go last
@@ -650,6 +672,7 @@ func (m *model) launch() tea.Cmd {
 			wg.Wait()
 		}
 		lock.Unlock()
+		m.runWG.Done()
 		m.ch <- finishedMsg{st.ID, err}
 	}()
 	m.say(fmt.Sprintf("backup started to %d target(s)", len(go_)))
