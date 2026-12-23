@@ -201,6 +201,61 @@ func TestUnattendedRunNeverReclaimsATarget(t *testing.T) {
 	}
 }
 
+func TestUnattendedFillRunThatCannotTrashOutdatedCopiesFails(t *testing.T) {
+	_, rcloneErr := engine.Available()
+	rclonetest.Require(t, rcloneErr)
+	t.Setenv("TINES_STATE_DIR", t.TempDir())
+	noInput(t)
+	notify, next := notifications(t)
+	src, one, two := t.TempDir(), t.TempDir(), t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// two holds the current version, so the outdated copy on one is moved to trash
+	write(filepath.Join(src, "a.txt"), "current")
+	write(filepath.Join(two, "a.txt"), "current")
+	write(filepath.Join(one, "a.txt"), "old")
+	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, dir := range []string{src, two} {
+		if err := os.Chtimes(filepath.Join(dir, "a.txt"), mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(one, engine.MarkerName), `{"tool":"tines","version":1,"stream_id":"s1","target_id":"t1"}`)
+	write(filepath.Join(two, engine.MarkerName), `{"tool":"tines","version":1,"stream_id":"s1","target_id":"t2"}`)
+	write(filepath.Join(one, engine.TrashDir), "a file where the trash folder belongs")
+
+	local := func(p string) config.Endpoint { return config.Endpoint{Kind: "local", Spec: p} }
+	st := config.Stream{ID: "s1", Name: "s", Source: local(src), Settings: config.DefaultSettings(),
+		Targets: []config.Target{{ID: "t1", Name: "one", Endpoint: local(one)}, {ID: "t2", Name: "two", Endpoint: local(two)}}}
+	st.Settings.Fill, st.Settings.NotifyCommand = true, notify
+	cfg := config.New()
+	cfg.Streams = []config.Stream{st}
+	store, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = cmdRun(&runner.Env{Cfg: cfg, State: store}, []string{"s", "--yes"})
+
+	const want = "could not move outdated copies to trash"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %v, want one containing %q", err, want)
+	}
+	if ts, _ := store.Get("s1", "t1"); ts.LastStatus != "failed" || !strings.HasPrefix(ts.LastMessage, want) {
+		t.Errorf("one: recorded %q %q, want failed %q...", ts.LastStatus, ts.LastMessage, want)
+	}
+	if ts, _ := store.Get("s1", "t2"); ts.LastStatus != "ok" {
+		t.Errorf("two: recorded %q %q, want ok", ts.LastStatus, ts.LastMessage)
+	}
+	if got := next(1)[0]; !strings.HasPrefix(got, "failed one: "+want) {
+		t.Errorf("notification %q, want failed one: %q...", got, want)
+	}
+}
+
 func TestImportDoesNotReplaceConfigData(t *testing.T) {
 	registered := func(name string) *config.Config {
 		c := config.New()

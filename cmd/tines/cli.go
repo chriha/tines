@@ -362,7 +362,7 @@ func cmdRun(env *runner.Env, args []string) error {
 	}
 	if fill && failed == 0 {
 		if err := env.FinishFill(ctx, ready); err != nil {
-			fmt.Println("  !", err)
+			return fmt.Errorf("finishing the fill run: %w", err)
 		}
 	}
 	if failed+blocked+skipped > 0 {

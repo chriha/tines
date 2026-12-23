@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/chriha/tines/internal/config"
 	"github.com/chriha/tines/internal/endpoint"
 	"github.com/chriha/tines/internal/engine"
+	"github.com/chriha/tines/internal/state"
 )
 
 // Fill mode stores every source file on one target and moves on to the next
@@ -299,7 +301,8 @@ func (e *Env) prepareFill(ctx context.Context, st config.Stream, src SourceInfo)
 
 // FinishFill moves outdated copies to trash once their new version is stored on
 // another target. Call it only after every target of the run succeeded; if it
-// is missed, the next run catches up.
+// is missed, the next run catches up. A target whose copies could not be moved
+// is stored as failed and notified, like a failed sync.
 func (e *Env) FinishFill(ctx context.Context, ps []*Prepared) error {
 	var errs []error
 	for _, p := range ps {
@@ -308,7 +311,18 @@ func (e *Env) FinishFill(ctx context.Context, ps []*Prepared) error {
 		}
 		trash := engine.Join(p.Target.Spec, engine.TrashDir+"/"+p.RunID)
 		if err := engine.MoveToTrash(ctx, p.Target.Spec, trash, p.share.evict); err != nil {
-			errs = append(errs, fmt.Errorf("%s: could not move outdated copies to trash: %w", p.Target.Name, err))
+			err = fmt.Errorf("could not move outdated copies to trash: %w", err)
+			errs = append(errs, fmt.Errorf("%s: %w", p.Target.Name, err))
+			status := "failed"
+			if ctx.Err() != nil {
+				status = "cancelled"
+			}
+			e.State.Update(p.Stream.ID, p.Target.ID, func(_ *state.StreamState, ts *state.TargetState) {
+				ts.LastRun, ts.LastStatus, ts.LastMessage = time.Now(), status, err.Error()
+			})
+			if status == "failed" {
+				Notify(p.Stream, status, p.Target.Name+": "+err.Error())
+			}
 		}
 	}
 	return errors.Join(errs...)
