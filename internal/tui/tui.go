@@ -779,12 +779,7 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 	}
 	old := *st
 	st.Name = f.value("name")
-	var ex []string
-	for _, p := range strings.Split(f.value("excludes"), ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			ex = append(ex, p)
-		}
-	}
+	ex := splitExcludes(f.value("excludes"))
 	st.Settings = config.Settings{Fill: f.flag("fill"), Excludes: ex, BandwidthLimit: f.value("bw"), Checksum: f.flag("checksum"), Transfers: tr,
 		TrashRetentionDays: ret, MaxDeletePercent: md, VerifyAfter: f.flag("verify"), MirrorConfig: f.flag("mirror"),
 		NotifyCommand: f.value("notify"), Schedule: f.value("schedule")}
@@ -798,6 +793,37 @@ func (m *model) editKey(k tea.KeyMsg) tea.Cmd {
 	}
 	m.screen = scDash
 	return nil
+}
+
+// splitExcludes splits the comma separated excludes field into patterns. A
+// comma that belongs to a pattern stays: inside {a,b} or [,], or escaped (\,).
+func splitExcludes(s string) []string {
+	var out []string
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	start, braces, class := 0, 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case class:
+			class = c != ']'
+		case c == '[':
+			class = true
+		case c == '{':
+			braces++
+		case c == '}' && braces > 0:
+			braces--
+		case c == ',' && braces == 0:
+			add(s[start:i])
+			start = i + 1
+		}
+	}
+	add(s[start:])
+	return out
 }
 
 func (m *model) openDeleteMenu(st *config.Stream) {
