@@ -69,6 +69,7 @@ type Prepared struct {
 	RunID       string
 	writeMarker bool
 	share       *share // fill mode: this target's part of the source
+	configCopy  []byte // set by SnapshotConfig
 }
 
 func (p *Prepared) Runnable() bool { return len(p.Blocks) == 0 }
@@ -389,7 +390,7 @@ func (e *Env) Execute(ctx context.Context, p *Prepared, on func(engine.Progress)
 		res.Message += fmt.Sprintf(", pruned %d old trash run(s)", pruned)
 	}
 	if st.Settings.MirrorConfig {
-		if err := e.MirrorConfig(ctx, t); err != nil {
+		if err := e.mirrorConfig(ctx, p); err != nil {
 			res.Warnings = append(res.Warnings, "config mirror failed: "+err.Error())
 		}
 	}
@@ -440,14 +441,31 @@ func pruneTrash(ctx context.Context, targetSpec string, days int) int {
 	return n
 }
 
-// MirrorConfig stores a copy of the whole config inside the target so a lost
-// machine does not mean a lost setup. Restore with `tines import --from`.
-func (e *Env) MirrorConfig(ctx context.Context, t config.Target) error {
+// SnapshotConfig marshals the config for the mirror copy of each prepared
+// target. Call it on the goroutine that owns Cfg, before Execute runs elsewhere.
+func (e *Env) SnapshotConfig(ps []*Prepared) error {
 	b, err := e.Cfg.Marshal()
 	if err != nil {
 		return err
 	}
-	return engine.WriteFile(ctx, engine.Join(t.Spec, engine.MetaDir+"/config.yaml"), b)
+	for _, p := range ps {
+		p.configCopy = b
+	}
+	return nil
+}
+
+// mirrorConfig stores a copy of the whole config inside the target so a lost
+// machine does not mean a lost setup. Restore with `tines import --from`.
+// Without a snapshot it reads Cfg, so nothing may edit Cfg meanwhile.
+func (e *Env) mirrorConfig(ctx context.Context, p *Prepared) error {
+	b := p.configCopy
+	if b == nil {
+		var err error
+		if b, err = e.Cfg.Marshal(); err != nil {
+			return err
+		}
+	}
+	return engine.WriteFile(ctx, engine.Join(p.Target.Spec, engine.MetaDir+"/config.yaml"), b)
 }
 
 // Notify runs the stream's notify_command on failure.

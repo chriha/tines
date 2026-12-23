@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -428,6 +430,17 @@ func connStr(d time.Duration, err error) string {
 	return "○ unreachable"
 }
 
+// cronLine builds the crontab line for one stream. It names rclone because
+// cron's PATH usually lacks the directory rclone is installed in.
+func cronLine(sched, rclone, exe, stream string) string {
+	cmd := fmt.Sprintf("TINES_RCLONE=%s %s run %s --yes", shellQuote(rclone), shellQuote(exe), shellQuote(stream))
+	// cron reads "%" as a newline, even inside quotes, unless it is escaped
+	return sched + " " + strings.ReplaceAll(cmd, "%", `\%`)
+}
+
+// shellQuote makes s one literal word for sh.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 func cmdSchedule(env *runner.Env, args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: tines schedule <stream>")
@@ -436,7 +449,18 @@ func cmdSchedule(env *runner.Env, args []string) error {
 	if st == nil {
 		return fmt.Errorf("no stream named %q", args[0])
 	}
-	exe, _ := os.Executable()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	rclone, err := exec.LookPath(engine.Bin())
+	if err != nil {
+		return err
+	}
+	// TINES_RCLONE may be relative, and cron starts in the home directory
+	if rclone, err = filepath.Abs(rclone); err != nil {
+		return err
+	}
 	sched := st.Settings.Schedule
 	if sched == "" {
 		sched = "0 3 * * *"
@@ -444,7 +468,7 @@ func cmdSchedule(env *runner.Env, args []string) error {
 	}
 	fmt.Println("# Scheduled runs are unattended: safety confirmations cannot be given, so first-time target")
 	fmt.Println("# initialisation or mass-delete plans will be skipped. Run once interactively first.")
-	fmt.Printf("%s %s run %q --yes\n", sched, exe, st.Name)
+	fmt.Println(cronLine(sched, rclone, exe, st.Name))
 	return nil
 }
 

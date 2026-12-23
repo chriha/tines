@@ -162,3 +162,51 @@ func TestVerifyAgainstRealRclone(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectIgnoresSystemFiles(t *testing.T) {
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
+	system := []string{
+		".Spotlight-V100/store.db", ".fseventsd/uuid", ".Trashes/501/old",
+		"System Volume Information/WPSettings.dat", "$RECYCLE.BIN/desktop.ini",
+		".DS_Store", "._photo.jpg", MarkerName,
+	}
+	tests := []struct {
+		name      string
+		files     []string
+		dirs      []string
+		wantState DirState
+		wantItems int
+	}{
+		{name: "only system files", files: system, wantState: DirEmpty},
+		{name: "only empty system directories", dirs: []string{".Spotlight-V100", ".fseventsd", ".Trashes"}, wantState: DirEmpty},
+		{name: "system and user files", files: append([]string{"a.txt", "photos/b.jpg"}, system...), wantState: DirNonEmpty, wantItems: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := t.TempDir()
+			t.Setenv("RCLONE_CONFIG", filepath.Join(t.TempDir(), "rclone.conf"))
+			for _, p := range tt.dirs {
+				if err := os.MkdirAll(filepath.Join(d, p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, p := range tt.files {
+				p = filepath.Join(d, p)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state, items, err := Inspect(context.Background(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state != tt.wantState || items != tt.wantItems {
+				t.Fatalf("Inspect = %v, %d, want %v, %d", state, items, tt.wantState, tt.wantItems)
+			}
+		})
+	}
+}
