@@ -130,7 +130,6 @@ func TestVerifyAgainstRealRclone(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("HOME", d)
 	t.Setenv("RCLONE_CONFIG", filepath.Join(d, "rclone.conf"))
-	t.Setenv("SSH_AUTH_SOCK", "")
 	src, same, empty := filepath.Join(d, "src"), filepath.Join(d, "same"), filepath.Join(d, "empty")
 	for _, dir := range []string{src, same, empty} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -150,8 +149,9 @@ func TestVerifyAgainstRealRclone(t *testing.T) {
 	}{
 		{name: "identical target", dst: same, wantOK: true},
 		{name: "differences are a result", dst: empty},
-		// nothing listens on port 1: rclone exits 1 without any output
-		{name: "unreachable target", dst: ":sftp,host=127.0.0.1,port=1,user=nobody:/backup", wantErr: true},
+		// nothing listens on port 1: rclone exits 1 without any output;
+		// pass is the obscured form of the dummy password "x"
+		{name: "unreachable target", dst: ":ftp,host=127.0.0.1,port=1,user=nobody,pass=U3uPZkjSGV_qzGD6wC69LAI:/backup", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
