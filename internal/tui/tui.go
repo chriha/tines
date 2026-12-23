@@ -2,8 +2,10 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -125,8 +127,17 @@ type menuView struct {
 	acts  []func(m *model) tea.Cmd
 }
 
-// holdLog keeps log output off the screen until release is called.
-func holdLog() (release func()) { return func() {} }
+// holdLog keeps log output off the screen until release, which writes out what
+// was logged in the meantime.
+func holdLog() (release func()) {
+	out := log.Writer()
+	var held bytes.Buffer
+	log.SetOutput(&held)
+	return func() {
+		log.SetOutput(out)
+		fmt.Fprint(out, held.String())
+	}
+}
 
 // Run starts the TUI.
 func Run(env *runner.Env, wizard bool) error {
@@ -138,6 +149,7 @@ func Run(env *runner.Env, wizard bool) error {
 	if wizard || len(env.Cfg.Streams) == 0 {
 		m.startWizard(nil)
 	}
+	defer holdLog()() // stderr would print over the alternate screen
 	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	for _, c := range m.running {
 		c()
