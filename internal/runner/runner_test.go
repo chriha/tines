@@ -298,6 +298,34 @@ func TestCheckOfUnpluggedVolumeStaysUnknown(t *testing.T) {
 	}
 }
 
+func TestVerifyOfUnpluggedVolumeStoresNoResult(t *testing.T) {
+	tests := []struct {
+		name string
+		fill bool
+	}{
+		{"mirror", false},
+		{"fill", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env, st, src, _ := setup(t)
+			write(t, filepath.Join(src, "a.txt"), "A")
+			gone := config.Target{ID: "g", Name: "gone", Endpoint: config.Endpoint{Kind: "local", Spec: "/Volumes/tines-test-unplugged/bak"}}
+			st.Targets = []config.Target{gone}
+			st.Settings.Fill = tc.fill
+
+			_, err := env.Verify(context.Background(), st, gone)
+
+			if err == nil || !strings.Contains(err.Error(), "is not mounted") {
+				t.Fatalf("want a not mounted error, got %v", err)
+			}
+			if ts, _ := env.State.Get(st.ID, gone.ID); !ts.LastVerify.IsZero() {
+				t.Fatalf("no verify result may be stored: %+v", ts)
+			}
+		})
+	}
+}
+
 func TestASuccessfulRunRecordsTheBackupSize(t *testing.T) {
 	env, st, src, _ := setup(t)
 	ctx := context.Background()

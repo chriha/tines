@@ -86,7 +86,9 @@ const (
 	CodeFileNotFound = 4
 )
 
-func netFlags() []string {
+// probeFlags make a reachability or capacity check give up quickly. Commands
+// that read or move data run with rclone's own retry and timeout defaults.
+func probeFlags() []string {
 	return []string{"--contimeout", "8s", "--timeout", "20s", "--retries", "1", "--low-level-retries", "1"}
 }
 
@@ -172,7 +174,7 @@ func lastLines(s string, n int) string {
 // reported via Code(err)==CodeDirNotFound (the remote itself is reachable).
 func Ping(ctx context.Context, spec string) (time.Duration, error) {
 	t := time.Now()
-	_, err := run(ctx, nil, append([]string{"lsf", "--max-depth", "1", "--files-only", spec}, netFlags()...)...)
+	_, err := run(ctx, nil, append([]string{"lsf", "--max-depth", "1", "--files-only", spec}, probeFlags()...)...)
 	return time.Since(t), err
 }
 
@@ -190,7 +192,7 @@ const (
 func Inspect(ctx context.Context, spec string) (DirState, int, error) {
 	args := append([]string{"lsf", "--max-depth", "1"}, excludeFlags(nil)...)
 	args = append(args, spec)
-	out, err := run(ctx, nil, append(args, netFlags()...)...)
+	out, err := run(ctx, nil, append(args, probeFlags()...)...)
 	if err != nil {
 		if Code(err) == CodeDirNotFound {
 			return DirMissing, 0, nil
@@ -216,7 +218,7 @@ func Size(ctx context.Context, spec string, excludes []string) (SizeInfo, error)
 	args := []string{"size", "--json", "--exclude", reserved}
 	args = append(args, excludeFlags(excludes)...)
 	args = append(args, spec)
-	out, err := run(ctx, nil, append(args, netFlags()...)...)
+	out, err := run(ctx, nil, args...)
 	if err != nil {
 		return SizeInfo{}, err
 	}
@@ -235,7 +237,7 @@ type Capacity struct{ Total, Free int64 }
 // not know its total size (e.g. unlimited cloud quota).
 func About(ctx context.Context, spec string) (c Capacity, ok bool) {
 	try := func(sp string) (Capacity, bool) {
-		out, err := run(ctx, nil, append([]string{"about", "--json", sp}, netFlags()...)...)
+		out, err := run(ctx, nil, append([]string{"about", "--json", sp}, probeFlags()...)...)
 		if err != nil {
 			return Capacity{}, false
 		}
@@ -356,7 +358,7 @@ func CheckFileLists() error {
 func ListForFill(ctx context.Context, spec string, s config.Settings) ([]PreviewFile, error) {
 	args := append([]string{"lsf", "-R", "--files-only", "--format", "sp", "--separator", lsSep}, selectFlags(s.Excludes, nil)...)
 	args = append(append(args, listFlags()...), spec)
-	out, err := run(ctx, nil, append(args, netFlags()...)...)
+	out, err := run(ctx, nil, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -369,17 +371,17 @@ func MoveToTrash(ctx context.Context, spec, trash string, only []string) error {
 		return nil
 	}
 	args := append([]string{"move", spec, trash}, selectFlags(nil, only)...)
-	_, err := run(ctx, []byte(strings.Join(only, "\x00")+"\x00"), append(args, netFlags()...)...)
+	_, err := run(ctx, []byte(strings.Join(only, "\x00")+"\x00"), args...)
 	return err
 }
 
 // ReadFile / WriteFile move small files (markers, config mirrors).
 func ReadFile(ctx context.Context, spec string) ([]byte, error) {
-	return run(ctx, nil, append([]string{"cat", spec}, netFlags()...)...)
+	return run(ctx, nil, "cat", spec)
 }
 
 func WriteFile(ctx context.Context, spec string, data []byte) error {
-	_, err := run(ctx, data, append([]string{"rcat", spec}, netFlags()...)...)
+	_, err := run(ctx, data, "rcat", spec)
 	return err
 }
 
@@ -403,12 +405,12 @@ func ListRemotes(ctx context.Context) []string {
 }
 
 func Purge(ctx context.Context, spec string) error {
-	_, err := run(ctx, nil, append([]string{"purge", spec}, netFlags()...)...)
+	_, err := run(ctx, nil, "purge", spec)
 	return err
 }
 
 func ListDirs(ctx context.Context, spec string) ([]string, error) {
-	out, err := run(ctx, nil, append([]string{"lsf", "--dirs-only", spec}, netFlags()...)...)
+	out, err := run(ctx, nil, "lsf", "--dirs-only", spec)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +515,6 @@ func DryRun(ctx context.Context, src, dst, trash string, s config.Settings, only
 		return Plan{}, nil
 	}
 	args := append(syncArgs("sync", src, dst, trash, s, only), "--dry-run")
-	args = append(args, netFlags()...)
 	cmd, err := command(ctx, args...)
 	if err != nil {
 		return Plan{}, err
@@ -525,11 +526,17 @@ func DryRun(ctx context.Context, src, dst, trash string, s config.Settings, only
 	var p Plan
 	var copies, trashes []Change
 	overwritten := map[string]bool{}
+	seen := map[[2]string]bool{} // a retried run logs every change again
 	for _, raw := range strings.Split(errb.String(), "\n") {
 		var l logLine
 		if json.Unmarshal([]byte(raw), &l) != nil || l.Skipped == "" {
 			continue
 		}
+		k := [2]string{l.Skipped, l.Object}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
 		switch l.Skipped {
 		case "copy":
 			p.Copies++
@@ -611,7 +618,6 @@ func Sync(ctx context.Context, src, dst, trash string, s config.Settings, only [
 		return nil
 	}
 	args := append(syncArgs("sync", src, dst, trash, s, only), "--stats", "500ms")
-	args = append(args, netFlags()...)
 	cmd, err := command(ctx, args...)
 	if err != nil {
 		return err
@@ -680,7 +686,6 @@ func Verify(ctx context.Context, src, dst string, s config.Settings, only []stri
 	}
 	args := []string{"check", src, dst, "--combined", "-"}
 	args = append(args, selectFlags(s.Excludes, only)...)
-	args = append(args, netFlags()...)
 	cmd, err := command(ctx, args...)
 	if err != nil {
 		return VerifyResult{}, err
@@ -760,7 +765,7 @@ func ListFiles(ctx context.Context, spec string, excludes []string) ([]PreviewFi
 		args = append(args, "--exclude", e)
 	}
 	args = append(args, spec)
-	out, err := run(ctx, nil, append(args, netFlags()...)...)
+	out, err := run(ctx, nil, args...)
 	if err != nil {
 		return nil, err
 	}

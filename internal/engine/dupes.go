@@ -40,7 +40,7 @@ func listForDupes(ctx context.Context, spec string) ([]DupeFile, error) {
 		args = append(args, "--exclude", e)
 	}
 	args = append(args, spec)
-	out, err := run(ctx, nil, append(args, netFlags()...)...)
+	out, err := run(ctx, nil, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func hashFiles(ctx context.Context, spec string, paths []string) (map[string]str
 		if download {
 			args = append(args, "--download")
 		}
-		out, err := run(ctx, nil, append(args, netFlags()...)...)
+		out, err := run(ctx, nil, args...)
 		if err != nil && out == nil {
 			return nil, err
 		}
@@ -188,6 +188,6 @@ func FindDuplicates(ctx context.Context, spec string) (groups []DupeGroup, skipp
 // DeleteFile permanently removes one file below spec. It is not moved to the
 // trash: callers must have asked the user first.
 func DeleteFile(ctx context.Context, spec, path string) error {
-	_, err := run(ctx, nil, append([]string{"deletefile", Join(spec, path)}, netFlags()...)...)
+	_, err := run(ctx, nil, "deletefile", Join(spec, path))
 	return err
 }
