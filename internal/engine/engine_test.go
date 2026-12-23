@@ -13,7 +13,66 @@ import (
 	"github.com/chriha/tines/internal/secret"
 )
 
-func TestResolveArgsDecryptsPassword(t *testing.T) {
+// envMap turns a command environment into a map; later entries win.
+func envMap(env []string) map[string]string {
+	m := map[string]string{}
+	for _, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		m[k] = v
+	}
+	return m
+}
+
+func TestCommandPassesPasswordsByEnvironment(t *testing.T) {
+	_, rcloneErr := Available()
+	rclonetest.Require(t, rcloneErr)
+	t.Setenv("TINES_CONFIG", t.TempDir()+"/config.yaml")
+	t.Setenv("TINES_NO_KEYCHAIN", "1")
+	encrypt := func(p string) string {
+		enc, err := secret.Encrypt(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return enc
+	}
+	one, two := encrypt("first"), encrypt("second")
+	src := ":smb,host='h',user='u',pass='" + one + "':share"
+	dst := ":smb,host='i',pass='" + two + "',domain='d':backup"
+	cmd, err := command(context.Background(), "sync", src, dst, "--backup-dir", dst+"/trash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := envMap(cmd.Env)
+	// reveal returns the password of the remote arg names.
+	reveal := func(arg, rest string) string {
+		name, got, ok := strings.Cut(arg, ",")
+		if !ok || got != rest {
+			t.Fatalf("arg = %q, want a named remote followed by %q", arg, rest)
+		}
+		prefix := "RCLONE_CONFIG_" + strings.ToUpper(name) + "_"
+		if env[prefix+"TYPE"] != "smb" {
+			t.Fatalf("%sTYPE = %q", prefix, env[prefix+"TYPE"])
+		}
+		out, err := run(context.Background(), nil, "reveal", env[prefix+"PASS"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	argv := cmd.Args[1:]
+	if got := reveal(argv[1], "host='h',user='u':share"); got != "first" {
+		t.Errorf("source password = %q", got)
+	}
+	if got := reveal(argv[2], "host='i',domain='d':backup"); got != "second" {
+		t.Errorf("target password = %q", got)
+	}
+	if argv[4] != argv[2]+"/trash" {
+		t.Errorf("backup dir %q is on another remote than %q", argv[4], argv[2])
+	}
+}
+
+// rclone must accept a remote that only the environment defines.
+func TestEncryptedSpecIsUsableByRclone(t *testing.T) {
 	_, rcloneErr := Available()
 	rclonetest.Require(t, rcloneErr)
 	t.Setenv("TINES_CONFIG", t.TempDir()+"/config.yaml")
@@ -22,16 +81,21 @@ func TestResolveArgsDecryptsPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := ":smb,host='h',user='u',pass='" + enc + "':share"
-	out, err := resolveArgs([]string{"lsf", spec})
-	if err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out[1], "enc:v1:") || strings.Contains(out[1], "s3cret") {
-		t.Fatalf("password not converted to obscured form: %q", out[1])
+	// The local backend ignores the password, so no server is needed.
+	out, err := run(context.Background(), nil, "lsf", ":local,pass='"+enc+"':"+dir)
+	if err != nil || strings.TrimSpace(string(out)) != "a.txt" {
+		t.Fatalf("lsf = %q, %v", out, err)
 	}
-	if !strings.Contains(spec, enc) {
-		t.Fatal("input must not be mutated")
+}
+
+func TestEncryptedPasswordNeedsBackendSpec(t *testing.T) {
+	_, err := command(context.Background(), "lsf", "nas,pass='enc:v1:abc':share")
+	if err == nil {
+		t.Fatal("want error")
 	}
 }
 

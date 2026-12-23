@@ -241,7 +241,7 @@ file is written atomically with mode `0600` and the previous version is kept as 
 *encrypted* (AES-256-GCM) in the config as `pass='enc:v1:…'`. The key is kept in the macOS Keychain, or
 in `~/.config/tines/secret.key` (mode `0600`) elsewhere; it is never written to the config or mirrored to
 targets. After restoring a config on a new machine, re-add SMB targets (the key does not travel with the config).
-The password is decrypted only in memory when rclone is started.
+The password is decrypted only in memory when rclone is started, and passed to it in its environment, not on its command line.
 
 ### Disaster recovery
 
@@ -250,6 +250,8 @@ Because each target carries a copy of the config:
 ```sh
 tines import --from /Volumes/Backup/Photos      # any target path or rclone spec
 ```
+
+If the imported config has a `notify_command`, `import` shows it and keeps it only when you answer `y`.
 
 ### Scheduling
 
