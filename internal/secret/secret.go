@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,8 +55,31 @@ var useKeychain = func() bool {
 // security runs the macOS security tool.
 var security = func(args ...string) ([]byte, error) { return exec.Command("security", args...).Output() }
 
-// masterKey loads the key, creating it on first use.
-func masterKey() ([]byte, error) {
+// Exit statuses of the security tool: the low byte of the Keychain's OSStatus.
+const (
+	kcNotFound  = 44 // errSecItemNotFound
+	kcDuplicate = 45 // errSecDuplicateItem
+)
+
+func exitCode(err error) int {
+	var e interface{ ExitCode() int }
+	if errors.As(err, &e) {
+		return e.ExitCode()
+	}
+	return -1
+}
+
+func parseKey(b []byte) ([]byte, error) {
+	k, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(k) != 32 {
+		return nil, errors.New("not a 64 digit hex key")
+	}
+	return k, nil
+}
+
+// masterKey loads the key. A new one is made only if create is set and neither
+// the Keychain nor the key file has one; a failed read is never taken for that.
+func masterKey(create bool) ([]byte, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	if key != nil {
@@ -63,18 +87,31 @@ func masterKey() ([]byte, error) {
 	}
 	if useKeychain() {
 		out, err := security("find-generic-password", "-s", kcService, "-a", kcAccount, "-w")
-		if err == nil {
-			if k, err := hex.DecodeString(strings.TrimSpace(string(out))); err == nil && len(k) == 32 {
-				key = k
-				return key, nil
+		switch {
+		case err == nil:
+			k, err := parseKey(out)
+			if err != nil {
+				return nil, fmt.Errorf("master key in the Keychain: %w", err)
 			}
-		}
-	}
-	if b, err := os.ReadFile(keyFile()); err == nil {
-		if k, err := hex.DecodeString(strings.TrimSpace(string(b))); err == nil && len(k) == 32 {
 			key = k
 			return key, nil
+		case exitCode(err) != kcNotFound:
+			return nil, fmt.Errorf("read master key from the Keychain: %w", err)
 		}
+	}
+	b, err := os.ReadFile(keyFile())
+	switch {
+	case err == nil:
+		k, err := parseKey(b)
+		if err != nil {
+			return nil, fmt.Errorf("master key in %s: %w", keyFile(), err)
+		}
+		key = k
+		return key, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("read master key: %w", err)
+	case !create:
+		return nil, errors.New("no master key found; re-add this target")
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
@@ -82,9 +119,14 @@ func masterKey() ([]byte, error) {
 	}
 	h := hex.EncodeToString(k)
 	if useKeychain() {
-		if _, err := security("add-generic-password", "-U", "-s", kcService, "-a", kcAccount, "-w", h); err == nil {
+		_, err := security("add-generic-password", "-s", kcService, "-a", kcAccount, "-w", h)
+		if err == nil {
 			key = k
 			return key, nil
+		}
+		// A key file next to an existing item would never be read again.
+		if exitCode(err) == kcDuplicate {
+			return nil, fmt.Errorf("store master key in the Keychain: %w", err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(keyFile()), 0o700); err != nil {
@@ -97,8 +139,8 @@ func masterKey() ([]byte, error) {
 	return key, nil
 }
 
-func gcm() (cipher.AEAD, error) {
-	k, err := masterKey()
+func gcm(create bool) (cipher.AEAD, error) {
+	k, err := masterKey(create)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +153,7 @@ func gcm() (cipher.AEAD, error) {
 
 // Encrypt seals plain text; the result starts with Prefix.
 func Encrypt(plain string) (string, error) {
-	g, err := gcm()
+	g, err := gcm(true)
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +173,7 @@ func Decrypt(s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	g, err := gcm()
+	g, err := gcm(false)
 	if err != nil {
 		return "", err
 	}
