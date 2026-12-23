@@ -116,3 +116,19 @@ func TestExpiredTrashIsPrunedBeforeTheSync(t *testing.T) {
 		t.Fatalf("expired left = %v, recent left = %v", exists(expired), exists(recent))
 	}
 }
+
+func TestUnmeasurableTrashDoesNotCountAsFreeSpace(t *testing.T) {
+	env, st, src, dst := setup(t)
+	st.Settings.TrashRetentionDays = 30
+	ctx := context.Background()
+	write(t, filepath.Join(src, "a.txt"), "hello")
+	old := trashRun(t, dst, 60, 3*blockSize)
+	// only the size of a trash folder fails, not that of the target
+	fakeRclone(t, fullVolume+"\ncase \"$1 $*\" in size*"+engine.TrashDir+"*) exit 1;; esac")
+
+	p := env.Prepare(ctx, st, st.Targets[0], env.CheckSource(ctx, st))
+
+	if p.Runnable() || !exists(old) {
+		t.Fatalf("runnable = %v, trash left = %v", p.Runnable(), exists(old))
+	}
+}
