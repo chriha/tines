@@ -2,6 +2,8 @@ package config
 
 import (
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +81,96 @@ func TestRemoveTargetRefusesWhileUsed(t *testing.T) {
 	c.Streams[0].Targets = nil
 	if err := c.RemoveTarget("t"); err != nil || len(c.Targets) != 0 {
 		t.Fatalf("unused target should be removable: %v", err)
+	}
+}
+
+func TestStreamSettingsFallBackToDefaults(t *testing.T) {
+	const base = `version: 1
+defaults:
+  max_delete_percent: 35
+  bandwidth_limit: 5M
+targets:
+  - {id: t, name: ssd, kind: local, spec: /b}
+streams:
+  - id: a
+    name: Photos
+    source: {kind: local, spec: /a}
+    targets: [t]
+`
+	inherited := DefaultSettings()
+	inherited.MaxDeletePercent, inherited.BandwidthLimit = 35, "5M"
+
+	partial := inherited
+	partial.TrashRetentionDays, partial.Excludes = 7, []string{"*.tmp"}
+
+	zeroed := inherited
+	zeroed.TrashRetentionDays, zeroed.MaxDeletePercent, zeroed.Transfers = 0, 0, 0
+	zeroed.MirrorConfig, zeroed.BandwidthLimit, zeroed.Excludes = false, "", []string{}
+
+	tests := []struct {
+		name     string
+		settings string // appended to the stream
+		want     Settings
+		wantErr  bool
+	}{
+		{name: "no settings key", want: inherited},
+		{name: "null settings", settings: "    settings:\n", want: inherited},
+		{name: "empty settings", settings: "    settings: {}\n", want: inherited},
+		{name: "unreadable value", settings: "    settings: {transfers: abc}\n", wantErr: true},
+		{name: "some keys set", settings: "    settings: {trash_retention_days: 7, excludes: [\"*.tmp\"]}\n", want: partial},
+		{name: "explicit zero values", settings: "    settings: {trash_retention_days: 0, max_delete_percent: 0, transfers: 0, mirror_config: false, bandwidth_limit: \"\", excludes: []}\n", want: zeroed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Parse([]byte(base + tt.settings))
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), `stream "Photos"`) {
+					t.Fatalf("want an error naming the stream, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Streams[0].Settings; !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %+v\nwant %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamSettingsDoNotShareDefaultExcludes(t *testing.T) {
+	c, err := Parse([]byte(`targets:
+  - {id: t, name: ssd, kind: local, spec: /b}
+streams:
+  - {id: a, name: Photos, source: {spec: /a}, targets: [t]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Streams[0].Settings.Excludes[0] = "changed"
+	if got := c.Defaults.Excludes[0]; got != ".DS_Store" {
+		t.Fatalf("editing a stream changed the defaults: %q", got)
+	}
+}
+
+// A zero value the user chose must not turn back into the default on reload.
+func TestSavedZeroSettingsSurviveReload(t *testing.T) {
+	c := New()
+	c.Defaults.Fill, c.Defaults.BandwidthLimit = true, "5M"
+	c.Defaults.NotifyCommand, c.Defaults.Schedule = "true", "0 3 * * *"
+	c.Streams = []Stream{{ID: "a", Name: "Photos", Source: Endpoint{Spec: "/a"},
+		Targets: []Target{{ID: "t", Name: "ssd", Endpoint: Endpoint{Spec: "/b"}}}}}
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := c.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Settings{Excludes: []string{}}
+	if s := got.Streams[0].Settings; !reflect.DeepEqual(s, want) {
+		t.Fatalf("got %+v\nwant %+v", s, want)
 	}
 }
